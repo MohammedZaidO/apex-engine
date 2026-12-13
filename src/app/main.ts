@@ -634,26 +634,34 @@ function mountTerminal(root: HTMLElement): void {
   });
 
   lensBtn.addEventListener('click', () => {
-    lensEnabled = !lensEnabled;
-    lensBtn.classList.toggle('is-active', lensEnabled);
-    chart.setIntegrityLensVisible(lensEnabled);
-    if (lensEnabled) {
+    if (inspectorEl.hidden || activeTab !== 'integrity') {
+      lensEnabled = true;
+      lensBtn.classList.add('is-active');
+      chart.setIntegrityLensVisible(true);
       activeTab = 'integrity';
       inspectorEl.hidden = false;
       chart.resize();
       renderInspector();
+    } else {
+      lensEnabled = !lensEnabled;
+      lensBtn.classList.toggle('is-active', lensEnabled);
+      chart.setIntegrityLensVisible(lensEnabled);
     }
   });
 
   rangeBtn.addEventListener('click', () => {
-    rangeModeEnabled = !rangeModeEnabled;
-    rangeBtn.classList.toggle('is-active', rangeModeEnabled);
-    chart.setRangeSelectionMode(rangeModeEnabled);
-    if (rangeModeEnabled) {
+    if (inspectorEl.hidden || activeTab !== 'range') {
+      rangeModeEnabled = true;
+      rangeBtn.classList.add('is-active');
+      chart.setRangeSelectionMode(true);
       activeTab = 'range';
       inspectorEl.hidden = false;
       chart.resize();
       renderInspector();
+    } else {
+      rangeModeEnabled = !rangeModeEnabled;
+      rangeBtn.classList.toggle('is-active', rangeModeEnabled);
+      chart.setRangeSelectionMode(rangeModeEnabled);
     }
   });
 
