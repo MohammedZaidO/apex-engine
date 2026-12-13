@@ -131,6 +131,7 @@ export interface ApexChartHandle {
   setSelectedRange(range: TimeRange | null): RangeAnalysisResult | null;
   getSelectedRange(): TimeRange | null;
   setEmptyStateMessage(message: string | null): void;
+  setTheme(theme: Partial<ChartOptions['theme']>): void;
   resize(width?: number, height?: number): void;
   subscribe<K extends ChartEventType>(event: K, listener: ChartEventListener<K>): Unsubscribe;
   getRangeAnalysis(range: TimeRange): RangeAnalysisResult;

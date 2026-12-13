@@ -453,6 +453,45 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && reqUrl.pathname === '/api/symbols') {
+    const q = (reqUrl.searchParams.get('q') ?? '').trim().slice(0, 32);
+    if (!q || !API_KEY) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', data: [] }));
+      return;
+    }
+    const cacheKey = `sym:${q.toLowerCase()}`;
+    const cached = historyCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAtMs < 60_000) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', data: cached.payload }));
+      return;
+    }
+    try {
+      const upstream = await fetch(
+        `https://api.twelvedata.com/symbol_search?symbol=${encodeURIComponent(q)}&outputsize=8`,
+        { headers: { Authorization: `apikey ${API_KEY}` } },
+      );
+      const body = await upstream.json();
+      const rows = Array.isArray(body.data)
+        ? body.data.slice(0, 8).map((r) => ({
+            symbol: String(r.symbol ?? ''),
+            name: String(r.instrument_name ?? r.symbol ?? ''),
+            exchange: String(r.exchange ?? 'Unknown'),
+            type: String(r.instrument_type ?? ''),
+            currency: String(r.currency ?? ''),
+          }))
+        : [];
+      historyCache.set(cacheKey, { fetchedAtMs: Date.now(), payload: rows });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', data: rows }));
+    } catch {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'error', data: [] }));
+    }
+    return;
+  }
+
   if (req.method === 'GET' && reqUrl.pathname === '/api/history') {
     void handleHistoryRequest(reqUrl, res);
     return;

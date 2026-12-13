@@ -152,6 +152,31 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
           <button type="button" id="pg-recreate" class="apex-btn apex-btn-outline">8. Destroy &amp; Recreate</button>
         </div>
 
+        <div style="border:1px solid var(--apex-border);border-radius:6px;padding:10px 12px;background:var(--apex-bg-elevated);">
+          <div class="apex-section-title" style="margin:0 0 6px;color:var(--apex-accent-teal);">SDK Architecture — Zero Runtime Dependencies &amp; Zero-DOM Portable Core</div>
+          <svg viewBox="0 0 760 72" width="100%" height="72" role="img" aria-label="APEX Engine 5-layer SDK architecture diagram" style="display:block;">
+            <rect x="4" y="10" width="136" height="52" rx="6" fill="var(--apex-bg-surface)" stroke="var(--apex-accent-teal)" stroke-width="1.5"/>
+            <text x="72" y="31" text-anchor="middle" fill="var(--apex-text-primary)" font-size="11" font-weight="700">1. Portable Core</text>
+            <text x="72" y="48" text-anchor="middle" fill="var(--apex-text-secondary)" font-size="9.5">Zero DOM · ES2022</text>
+            <text x="148" y="40" text-anchor="middle" fill="var(--apex-text-muted)" font-size="13">&rarr;</text>
+            <rect x="156" y="10" width="136" height="52" rx="6" fill="var(--apex-bg-surface)" stroke="var(--apex-border)"/>
+            <text x="224" y="31" text-anchor="middle" fill="var(--apex-text-primary)" font-size="11" font-weight="700">2. Canvas 2D</text>
+            <text x="224" y="48" text-anchor="middle" fill="var(--apex-text-secondary)" font-size="9.5">Base + Overlay rAF</text>
+            <text x="300" y="40" text-anchor="middle" fill="var(--apex-text-muted)" font-size="13">&rarr;</text>
+            <rect x="308" y="10" width="136" height="52" rx="6" fill="var(--apex-bg-surface)" stroke="var(--apex-border)"/>
+            <text x="376" y="31" text-anchor="middle" fill="var(--apex-text-primary)" font-size="11" font-weight="700">3. Interaction</text>
+            <text x="376" y="48" text-anchor="middle" fill="var(--apex-text-secondary)" font-size="9.5">Pan · Zoom · Touch</text>
+            <text x="452" y="40" text-anchor="middle" fill="var(--apex-text-muted)" font-size="13">&rarr;</text>
+            <rect x="460" y="10" width="136" height="52" rx="6" fill="var(--apex-bg-surface)" stroke="var(--apex-border)"/>
+            <text x="528" y="31" text-anchor="middle" fill="var(--apex-text-primary)" font-size="11" font-weight="700">4. Feed Gateway</text>
+            <text x="528" y="48" text-anchor="middle" fill="var(--apex-text-secondary)" font-size="9.5">Backfill · No Key Leak</text>
+            <text x="604" y="40" text-anchor="middle" fill="var(--apex-text-muted)" font-size="13">&rarr;</text>
+            <rect x="612" y="10" width="144" height="52" rx="6" fill="var(--apex-bg-surface)" stroke="var(--apex-accent-teal)" stroke-width="1.5"/>
+            <text x="684" y="31" text-anchor="middle" fill="var(--apex-text-primary)" font-size="11" font-weight="700">5. createChart() SDK</text>
+            <text x="684" y="48" text-anchor="middle" fill="var(--apex-text-secondary)" font-size="9.5">ESM 23.6 kB · UMD 20 kB</text>
+          </svg>
+        </div>
+
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;min-height:300px;">
           <div style="display:flex;flex-direction:column;border:1px solid #222933;border-radius:6px;overflow:hidden;background:#141922;">
             <div style="padding:7px 10px;font-size:11px;color:#8B949E;border-bottom:1px solid #222933;background:#0F131A;">Instance A — Primary API Sandbox (BTC/USD)</div>

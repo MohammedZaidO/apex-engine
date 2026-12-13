@@ -704,9 +704,9 @@ export class CanvasChartRenderer {
       // Price badge on right axis
       if (ch.price !== null) {
         const label = frame.priceScale.formatPrice(ch.price, frame.pricePrecision);
-        ctx.fillStyle = '#232A35';
-        ctx.fillRect(plotW + 1, ch.y - 9, PRICE_AXIS_WIDTH_PX - 2, 18);
         ctx.fillStyle = theme.textPrimary;
+        ctx.fillRect(plotW + 1, ch.y - 9, PRICE_AXIS_WIDTH_PX - 2, 18);
+        ctx.fillStyle = theme.background;
         ctx.font = '11px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
@@ -720,9 +720,9 @@ export class CanvasChartRenderer {
         const textW = ctx.measureText(label).width;
         const badgeW = Math.ceil(textW + 14);
         const badgeX = Math.max(2, Math.min(plotW - badgeW - 2, ch.x - badgeW / 2));
-        ctx.fillStyle = '#232A35';
-        ctx.fillRect(badgeX, plotBottom + 3, badgeW, TIME_AXIS_HEIGHT_PX - 6);
         ctx.fillStyle = theme.textPrimary;
+        ctx.fillRect(badgeX, plotBottom + 3, badgeW, TIME_AXIS_HEIGHT_PX - 6);
+        ctx.fillStyle = theme.background;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(label, badgeX + badgeW / 2, plotBottom + TIME_AXIS_HEIGHT_PX / 2 + 0.5);
