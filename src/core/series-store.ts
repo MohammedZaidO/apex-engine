@@ -11,6 +11,8 @@ import type {
   UpdateReceipt,
 } from './contracts/index.ts';
 import { alignTimestampToTimeframe, validateCandle, validateTickEvent } from './validation.ts';
+import { CandleProvenanceTracker } from './provenance.ts';
+import type { CandleProvenanceRecord } from './provenance.ts';
 
 interface InternalBar {
   timestampMs: EpochMs;
@@ -105,6 +107,7 @@ export class SeriesStore {
   #outOfOrderPolicy: OutOfOrderPolicy;
   #maxSeenEventIds: number;
   #seenEventIds = new Set<string>();
+  readonly #provenance = new CandleProvenanceTracker();
 
   constructor(config: SeriesStoreConfig = {}) {
     this.#timeframe = config.timeframe ?? '1m';
@@ -136,6 +139,26 @@ export class SeriesStore {
   clear(): void {
     this.#bars = [];
     this.#seenEventIds.clear();
+    this.#provenance.clear();
+  }
+
+  getCandleProvenance(params: {
+    readonly timestampMs: EpochMs;
+    readonly symbol: string;
+    readonly exchange?: string | null;
+    readonly sourceMode?: string;
+  }): CandleProvenanceRecord {
+    const idx = this.findIndexByTimestamp(params.timestampMs);
+    const bar = idx >= 0 ? toPublicCandle(this.#bars[idx]!) : null;
+    return this.#provenance.inspect({
+      timestampMs: params.timestampMs,
+      candle: bar,
+      latestBarTimestampMs: this.getLastTimestampMs(),
+      timeframe: this.#timeframe,
+      symbol: params.symbol,
+      exchange: params.exchange ?? null,
+      sourceMode: params.sourceMode ?? 'unknown',
+    });
   }
 
   getBarAt(index: number): Candle | null {
@@ -280,8 +303,14 @@ export class SeriesStore {
 
     if (mode === 'replace') {
       this.#seenEventIds.clear();
+      this.#provenance.clear();
       this.#bars = dedupedIncoming;
       evictedCount = this.#enforceMaxBars();
+      const snapAt = Date.now();
+      const start = Math.max(0, this.#bars.length - 600);
+      for (let i = start; i < this.#bars.length; i++) {
+        this.#provenance.recordHistorySnapshot(this.#bars[i]!.timestampMs, snapAt);
+      }
     } else {
       // mode === 'prepend': merge older/backfill history cleanly with existing bars
       const existingFirstTs = this.getFirstTimestampMs();
@@ -413,6 +442,13 @@ export class SeriesStore {
     if (bucketMs === lastBar.timestampMs) {
       const fingerprint = `${tick.timestampMs}:${tick.price}:${tick.size ?? ''}`;
       if (tick.sequenceId === undefined && lastBar.lastTickFingerprint === fingerprint) {
+        this.#provenance.recordLiveEvent(lastBar.timestampMs, {
+          timestampMs: tick.timestampMs,
+          receivedAtMs: Date.now(),
+          kind: 'live_tick_duplicate',
+          effect: 'Duplicate tick ignored via payload fingerprint; OHLCV unchanged.',
+          price: tick.price,
+        });
         return {
           receipt: {
             status: 'duplicate',
@@ -428,8 +464,8 @@ export class SeriesStore {
       if (tick.price > lastBar.high) lastBar.high = tick.price;
       if (tick.price < lastBar.low) lastBar.low = tick.price;
 
-      // Older tick within the active bar MUST NOT overwrite close!
-      if (tick.timestampMs >= lastBar.lastTickTimestampMs) {
+      const delayedCloseProtected = tick.timestampMs < lastBar.lastTickTimestampMs;
+      if (!delayedCloseProtected) {
         lastBar.close = tick.price;
         lastBar.lastTickTimestampMs = tick.timestampMs;
       }
@@ -443,6 +479,17 @@ export class SeriesStore {
       }
       lastBar.revision++;
       lastBar.lastTickFingerprint = fingerprint;
+
+      this.#provenance.recordLiveEvent(lastBar.timestampMs, {
+        timestampMs: tick.timestampMs,
+        receivedAtMs: Date.now(),
+        kind: delayedCloseProtected ? 'live_tick_delayed_close_protected' : 'live_tick_accepted',
+        effect: delayedCloseProtected
+          ? `Delayed intrabar tick (${tick.price}); close preserved at ${lastBar.close} while high/low updated.`
+          : `Accepted live tick (${tick.price}); updated active candle close.`,
+        price: tick.price,
+        revision: lastBar.revision,
+      });
 
       return {
         receipt: { status: 'accepted', timestampMs: tick.timestampMs },
@@ -547,6 +594,13 @@ export class SeriesStore {
           };
         }
         if (event.revision !== undefined && event.revision < existing.revision) {
+          this.#provenance.recordLiveEvent(incoming.timestampMs, {
+            timestampMs: incoming.timestampMs,
+            receivedAtMs: Date.now(),
+            kind: 'stale_revision_rejected',
+            effect: `Rejected stale correction revision ${event.revision} (< stored ${existing.revision}).`,
+            revision: event.revision,
+          });
           return {
             receipt: {
               status: 'out_of_order',
@@ -565,6 +619,14 @@ export class SeriesStore {
         revised.lastTickTimestampMs = Math.max(existing.lastTickTimestampMs, incoming.timestampMs);
         revised.lastTickFingerprint = existing.lastTickFingerprint;
         this.#bars[idx] = revised;
+        this.#provenance.recordLiveEvent(incoming.timestampMs, {
+          timestampMs: incoming.timestampMs,
+          receivedAtMs: Date.now(),
+          kind: 'historical_correction',
+          effect: `Authoritative historical correction applied (rev ${nextRev}, close ${prev.close} -> ${incoming.close}).`,
+          price: incoming.close,
+          revision: nextRev,
+        });
         return {
           receipt: { status: 'corrected', timestampMs: incoming.timestampMs },
           affectedIndex: idx,

@@ -10,7 +10,7 @@ import type {
   TimeRange,
   Timeframe,
 } from './contracts/index.ts';
-import { RANGE_ANALYSIS_SCHEMA_VERSION } from './contracts/index.ts';
+import { RANGE_ANALYSIS_SCHEMA_VERSION, TIMEFRAME_MS } from './contracts/index.ts';
 
 export interface AnalyzeRangeInput {
   readonly candles: readonly Candle[];
@@ -271,4 +271,53 @@ export function compareRanges(
     },
     compatibilityWarnings: warnings,
   };
+}
+
+export interface Base100Point {
+  /** Normalized progress within the range [0..1] — distinct from raw timestamps. */
+  readonly progress: number;
+  /** Base-100 normalized close value relative to the range's first bar open. */
+  readonly base100: number;
+  /** Raw UTC epoch millisecond timestamp of the underlying candle. */
+  readonly rawTimestampMs: EpochMs;
+  /** True if a missing interval (> 1.5x timeframe step) precedes this point; callers MUST NOT interpolate across it. */
+  readonly gapBefore: boolean;
+}
+
+/**
+ * Pure zero-DOM Base-100 curve builder for Comparative Visual Intelligence.
+ * Operates strictly on raw underlying candles (never visually decimated bars),
+ * preserves distinct raw timestamps vs normalized [0..1] coordinates, and marks gaps
+ * explicitly so curves never interpolate across missing intervals.
+ */
+export function buildBase100Curve(
+  candles: readonly Candle[],
+  timeframe: Timeframe,
+): readonly Base100Point[] {
+  if (candles.length === 0) return [];
+  const baseOpen = candles[0]!.open;
+  if (!Number.isFinite(baseOpen) || baseOpen === 0) return [];
+  const stepMs = TIMEFRAME_MS[timeframe];
+  const firstTs = candles[0]!.timestampMs;
+  const spanMs = Math.max(0, candles[candles.length - 1]!.timestampMs - firstTs);
+
+  const out: Base100Point[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i]!;
+    const prev = i > 0 ? candles[i - 1]! : null;
+    const gapBefore = prev !== null && c.timestampMs - prev.timestampMs > stepMs * 1.5;
+    const progress =
+      spanMs > 0
+        ? (c.timestampMs - firstTs) / spanMs
+        : candles.length > 1
+          ? i / (candles.length - 1)
+          : 0;
+    out.push({
+      progress,
+      base100: (c.close / baseOpen) * 100,
+      rawTimestampMs: c.timestampMs,
+      gapBefore,
+    });
+  }
+  return out;
 }

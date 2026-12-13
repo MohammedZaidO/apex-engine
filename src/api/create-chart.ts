@@ -4,10 +4,13 @@ import {
   SeriesStore,
   ViewportManager,
   analyzeRange,
+  buildBase100Curve,
   compareRanges,
 } from '../core/index.ts';
 import type {
+  Base100Point,
   Candle,
+  CandleProvenanceRecord,
   ChartOptions,
   DataQualityReport,
   EpochMs,
@@ -36,6 +39,8 @@ import type {
   RenderFrameData,
 } from '../renderer/index.ts';
 import type {
+  AnalysisContextOptions,
+  AnalysisContextSnapshot,
   ApexChartHandle,
   ChartDiagnostics,
   ChartEventListener,
@@ -611,6 +616,93 @@ export function createChart(
 
     compareRanges(rangeA: TimeRange, rangeB: TimeRange): RangeComparisonResult {
       return compareRanges(computeRangeAnalysis(rangeA), computeRangeAnalysis(rangeB), Date.now());
+    },
+
+    getBase100RangeSeries(range: TimeRange): readonly Base100Point[] {
+      const candles = store.getRangeByTime(range.fromMs, range.toMs);
+      return buildBase100Curve(candles, options.timeframe);
+    },
+
+    getCandleProvenance(
+      timestampMs: EpochMs,
+      meta?: { readonly exchange?: string | null; readonly sourceMode?: string },
+    ): CandleProvenanceRecord {
+      return store.getCandleProvenance({
+        timestampMs,
+        symbol: descriptor.symbol,
+        exchange: meta?.exchange ?? null,
+        sourceMode: meta?.sourceMode ?? 'unknown',
+      });
+    },
+
+    getAnalysisContext(ctxOpts: AnalysisContextOptions = {}): AnalysisContextSnapshot {
+      const nowMs = Date.now();
+      const visible = viewport.getVisibleRange(store.length, getTimestampAt);
+      const targetRange = selectedRange ?? (visible ? { fromMs: visible.fromMs, toMs: visible.toMs } : null);
+      const rangeAnalysis = targetRange ? computeRangeAnalysis(targetRange) : null;
+      const comparativeAnalysis =
+        ctxOpts.compareWithRangeA && targetRange
+          ? compareRanges(
+              computeRangeAnalysis(ctxOpts.compareWithRangeA),
+              rangeAnalysis ?? computeRangeAnalysis(targetRange),
+              nowMs,
+            )
+          : null;
+      const allCandles = store.getAllCandles();
+      const quality = integrity.buildReport({
+        candles: allCandles,
+        timeframe: options.timeframe,
+        calendar: descriptor.calendar,
+        nowMs,
+      });
+      const focusTs = ctxOpts.focusedCandleTimestampMs ?? store.getLastTimestampMs();
+      const provenanceSummary =
+        focusTs !== null
+          ? store.getCandleProvenance({
+              timestampMs: focusTs,
+              symbol: descriptor.symbol,
+              exchange: ctxOpts.exchange ?? null,
+              sourceMode: ctxOpts.sourceMode ?? 'unknown',
+            })
+          : null;
+      const lastBar = store.length > 0 ? store.getBarAt(store.length - 1) : null;
+      return {
+        schemaVersion: '1.0.0',
+        generatedAtMs: nowMs,
+        source: {
+          mode: ctxOpts.sourceMode ?? 'unknown',
+          symbol: descriptor.symbol,
+          exchange: ctxOpts.exchange ?? null,
+          timeframe: options.timeframe,
+          connectionState: quality.connectionState,
+        },
+        ranges: {
+          visible,
+          selected: selectedRange,
+        },
+        candleSummary: {
+          totalStoredBars: store.length,
+          firstTimestampMs: store.getFirstTimestampMs(),
+          lastTimestampMs: store.getLastTimestampMs(),
+          latestClose: lastBar ? lastBar.close : null,
+        },
+        rangeAnalysis,
+        comparativeAnalysis,
+        dataQuality: quality,
+        provenanceSummary,
+        units: {
+          prices: descriptor.currency ?? 'quote_currency',
+          returns: 'percent',
+          comparisonDeltas: 'percentage_points_and_absolute',
+          timestamps: 'utc_epoch_ms',
+        },
+        methodology:
+          'Deterministic descriptive statistics computed strictly on raw underlying OHLCV bars (never visually decimated candles). No forecasts or trading advice.',
+        limitations: [
+          'Context exports compact analytical summaries rather than unrestricted raw licensed market-data dumps.',
+          'Without exchange holiday calendar metadata, non-trading gaps are classified honestly as unknown_coverage.',
+        ],
+      };
     },
 
     getDataQuality(range?: TimeRange): DataQualityReport {

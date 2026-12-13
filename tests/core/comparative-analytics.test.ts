@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeRange, compareRanges } from '../../src/core/analytics.ts';
+import { analyzeRange, buildBase100Curve, compareRanges } from '../../src/core/analytics.ts';
 import { IntegrityTracker } from '../../src/core/integrity.ts';
 import type { Candle, SeriesDescriptor } from '../../src/core/contracts/index.ts';
 
@@ -94,5 +94,26 @@ describe('Sub-batch 10A — Comparative Range Intelligence (compareRanges)', () 
     expect(cmp.compatibilityWarnings).toContain('DURATION_MISMATCH');
     expect(cmp.compatibilityWarnings).toContain('INCOMPLETE_COVERAGE_A');
     expect(cmp.compatibilityWarnings).toContain('INTEGRITY_WARNINGS_PRESENT');
+  });
+
+  it('builds hand-calculated Base-100 curves with explicit gap flags and distinct raw timestamps', () => {
+    const bars: Candle[] = [
+      { timestampMs: T0, open: 200, high: 210, low: 198, close: 210 }, // base100 = 105
+      { timestampMs: T0 + MIN, open: 210, high: 220, low: 205, close: 220 }, // base100 = 110
+      // Missing T0 + 2*MIN and T0 + 3*MIN!
+      { timestampMs: T0 + 4 * MIN, open: 220, high: 230, low: 215, close: 230 }, // base100 = 115, gapBefore=true
+    ];
+    const curve = buildBase100Curve(bars, '1m');
+    expect(curve).toHaveLength(3);
+    expect(curve[0]!.progress).toBe(0);
+    expect(curve[0]!.base100).toBeCloseTo(105, 6);
+    expect(curve[0]!.gapBefore).toBe(false);
+    expect(curve[1]!.progress).toBeCloseTo(0.25, 6);
+    expect(curve[1]!.base100).toBeCloseTo(110, 6);
+    expect(curve[1]!.gapBefore).toBe(false);
+    expect(curve[2]!.progress).toBe(1);
+    expect(curve[2]!.base100).toBeCloseTo(115, 6);
+    expect(curve[2]!.rawTimestampMs).toBe(T0 + 4 * MIN);
+    expect(curve[2]!.gapBefore).toBe(true);
   });
 });
