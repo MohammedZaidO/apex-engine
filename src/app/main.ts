@@ -120,6 +120,9 @@ function mountTerminal(root: HTMLElement): void {
           <button type="button" id="apex-toggle-range" class="apex-btn apex-btn-outline" title="Analyze or Compare a Time Period (R or Shift+Drag)">
             Analyze
           </button>
+          <button type="button" id="apex-indicators-btn" class="apex-btn apex-btn-outline apex-pro-only" title="Toggle native SMA / EMA moving average overlays">
+            Indicators
+          </button>
           <button type="button" id="apex-auto-scale" class="apex-btn apex-btn-outline" title="Reset Chart View">
             Reset
           </button>
@@ -144,6 +147,7 @@ function mountTerminal(root: HTMLElement): void {
 
       <div id="apex-welcome-modal" class="apex-modal-backdrop" hidden></div>
       <div id="apex-market-modal" class="apex-modal-backdrop" hidden></div>
+      <div id="apex-indicators-popover" style="position:fixed;top:48px;right:84px;width:min(330px,calc(100vw - 24px));z-index:60;background:var(--apex-bg-surface);border:1px solid var(--apex-accent-teal);border-radius:8px;padding:12px;box-shadow:var(--apex-shadow);" hidden></div>
       <div id="apex-help-popover" style="position:fixed;top:48px;right:12px;width:min(360px,calc(100vw - 24px));z-index:60;background:var(--apex-bg-surface);border:1px solid var(--apex-accent-teal);border-radius:8px;padding:12px;box-shadow:var(--apex-shadow);" hidden></div>
 
       <div id="apex-playground-host" style="position:fixed;inset:0;z-index:50;" hidden></div>
@@ -283,6 +287,104 @@ function mountTerminal(root: HTMLElement): void {
     historyLimit: 180,
   });
   const replayController = new MarketReplayController(chart, 500);
+
+  let annotationsVisible = true;
+  const indicatorsBtn = root.querySelector<HTMLButtonElement>('#apex-indicators-btn')!;
+  const indicatorsPopover = root.querySelector<HTMLElement>('#apex-indicators-popover')!;
+
+  const INDICATOR_PRESETS = [
+    { id: 'sma-20', type: 'sma' as const, period: 20, color: '#F59E0B', label: 'SMA(20)', desc: '20-bar Simple Moving Average — equal-weight mean of recent closes.' },
+    { id: 'sma-50', type: 'sma' as const, period: 50, color: '#A78BFA', label: 'SMA(50)', desc: '50-bar Simple Moving Average — broader trend baseline.' },
+    { id: 'ema-12', type: 'ema' as const, period: 12, color: '#38BDF8', label: 'EMA(12)', desc: '12-bar Exponential Moving Average — reacts faster to recent closes.' },
+    { id: 'ema-26', type: 'ema' as const, period: 26, color: '#F472B6', label: 'EMA(26)', desc: '26-bar Exponential Moving Average — smoother exponential baseline.' },
+  ];
+
+  function renderIndicatorsPopover(): void {
+    const activeIds = new Set(chart.getIndicators().map((i) => i.id));
+    indicatorsBtn.classList.toggle('is-active', activeIds.size > 0);
+    indicatorsBtn.textContent = activeIds.size > 0 ? `Indicators (${activeIds.size})` : 'Indicators';
+    indicatorsPopover.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong style="font-size:12.5px;color:var(--apex-text-primary);">Moving Average Overlays</strong>
+        <button type="button" id="apex-ind-close" class="apex-btn">&times;</button>
+      </div>
+      <p style="font-size:11px;color:var(--apex-text-secondary);margin:0 0 8px;">
+        Pure zero-DOM descriptive overlays (no buy/sell signals). Warm-up bars remain empty until enough history exists.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
+        ${INDICATOR_PRESETS.map(
+          (p) => `
+          <label style="display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--apex-border);border-radius:6px;cursor:pointer;background:var(--apex-bg-elevated);">
+            <input type="checkbox" data-ind-preset="${p.id}" ${activeIds.has(p.id) ? 'checked' : ''} style="margin-top:2px;accent-color:${p.color};" />
+            <span style="flex:1;">
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--apex-text-primary);">
+                <span style="width:10px;height:3px;border-radius:2px;background:${p.color};display:inline-block;"></span>
+                ${p.label}
+              </span>
+              <span style="display:block;font-size:10.5px;color:var(--apex-text-secondary);margin-top:2px;">${p.desc}</span>
+            </span>
+          </label>`,
+        ).join('')}
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--apex-border);padding-top:8px;">
+        <select id="apex-ind-custom-type" class="apex-select" style="width:72px;">
+          <option value="sma">SMA</option>
+          <option value="ema">EMA</option>
+        </select>
+        <input id="apex-ind-custom-period" type="number" min="2" max="200" value="10" style="width:66px;padding:4px 6px;border-radius:4px;border:1px solid var(--apex-border);background:var(--apex-bg-elevated);color:var(--apex-text-primary);font-size:12px;" />
+        <button type="button" id="apex-ind-add-custom" class="apex-btn apex-btn-outline">Add</button>
+        <button type="button" id="apex-ind-clear" class="apex-btn" style="margin-left:auto;">Clear</button>
+      </div>
+    `;
+
+    indicatorsPopover.querySelector('#apex-ind-close')?.addEventListener('click', () => {
+      indicatorsPopover.hidden = true;
+    });
+    indicatorsPopover.querySelectorAll<HTMLInputElement>('input[data-ind-preset]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const preset = INDICATOR_PRESETS.find((p) => p.id === cb.dataset['indPreset']);
+        if (!preset) return;
+        if (cb.checked) {
+          chart.addIndicator({
+            id: preset.id,
+            type: preset.type,
+            period: preset.period,
+            color: preset.color,
+            label: preset.label,
+          });
+        } else {
+          chart.removeIndicator(preset.id);
+        }
+        renderIndicatorsPopover();
+      });
+    });
+    indicatorsPopover.querySelector('#apex-ind-add-custom')?.addEventListener('click', () => {
+      const t = (indicatorsPopover.querySelector<HTMLSelectElement>('#apex-ind-custom-type')?.value ?? 'sma') as 'sma' | 'ema';
+      const p = Math.max(2, Math.min(200, Math.round(Number(indicatorsPopover.querySelector<HTMLInputElement>('#apex-ind-custom-period')?.value ?? 10))));
+      if (!Number.isFinite(p)) return;
+      chart.addIndicator({
+        id: `${t}-${p}`,
+        type: t,
+        period: p,
+        color: t === 'sma' ? '#F59E0B' : '#38BDF8',
+        label: `${t.toUpperCase()}(${p})`,
+      });
+      renderIndicatorsPopover();
+    });
+    indicatorsPopover.querySelector('#apex-ind-clear')?.addEventListener('click', () => {
+      chart.clearIndicators();
+      renderIndicatorsPopover();
+    });
+  }
+
+  indicatorsBtn.addEventListener('click', () => {
+    const nextHidden = !indicatorsPopover.hidden;
+    indicatorsPopover.hidden = nextHidden;
+    if (!nextHidden) {
+      helpPopover.hidden = true;
+      renderIndicatorsPopover();
+    }
+  });
 
   function syncModeBadge(): void {
     const rs = replayController.getState();
@@ -455,6 +557,8 @@ function mountTerminal(root: HTMLElement): void {
       <div>${warningsHtml}</div>
       ${comparisonHtml}
       <div class="apex-actions-row">
+        <button type="button" id="apex-toggle-annotations" class="apex-btn apex-btn-outline">${annotationsVisible ? 'Annotations: On' : 'Annotations: Off'}</button>
+        <button type="button" id="apex-export-png" class="apex-btn apex-btn-outline" ${feedMode === 'live' ? 'disabled title="PNG export is disabled for licensed live feeds unless authorized"' : 'title="Download composite PNG with annotations &amp; summary footer"'}>Export PNG</button>
         <button type="button" id="apex-pin-a" class="apex-btn apex-btn-outline">${pinnedRangeA ? 'Unpin Range A' : 'Pin as Range A'}</button>
         <button type="button" id="apex-copy-json" class="apex-btn apex-btn-outline">${comparison ? 'Copy Compare JSON' : 'Copy AI-Agent JSON'}</button>
         <button type="button" id="apex-toggle-json" class="apex-btn">${showJsonPreview ? 'Hide JSON' : 'Inspect JSON'}</button>
@@ -463,6 +567,27 @@ function mountTerminal(root: HTMLElement): void {
       ${showJsonPreview ? `<pre class="apex-json-preview">${escapeHtml(jsonText)}</pre>` : ''}
     `;
 
+    inspectorBody.querySelectorAll<HTMLElement>('[data-highlight-metric]').forEach((el) => {
+      const m = el.dataset['highlightMetric'] as 'return' | 'drawdown' | undefined;
+      if (!m) return;
+      el.addEventListener('mouseenter', () => chart.setHighlightedMetric(m));
+      el.addEventListener('mouseleave', () => chart.setHighlightedMetric(null));
+    });
+    inspectorBody.querySelector('#apex-toggle-annotations')?.addEventListener('click', () => {
+      annotationsVisible = !annotationsVisible;
+      chart.setRangeAnnotationsVisible(annotationsVisible);
+      renderInspector();
+    });
+    inspectorBody.querySelector('#apex-export-png')?.addEventListener('click', () => {
+      if (feedMode === 'live') return;
+      const label = replayController.getState().active ? 'SIMULATED REPLAY' : 'SIMULATED STREAM';
+      const dataUrl = chart.exportPng({ dataModeLabel: label, isLiveLicensedFeed: false });
+      if (!dataUrl) return;
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `apex-${activeInstrument.descriptor.symbol.replaceAll('/', '-')}-${activeTimeframe}.png`;
+      a.click();
+    });
     inspectorBody.querySelector('#apex-pin-a')?.addEventListener('click', () => {
       pinnedRangeA = pinnedRangeA ? null : latestAnalysis;
       renderInspector();

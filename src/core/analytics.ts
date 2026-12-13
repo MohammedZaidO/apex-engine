@@ -77,12 +77,16 @@ export function analyzeRange(input: AnalyzeRangeInput): RangeAnalysisResult {
         returnAbsolute: null,
         returnPct: null,
         highPrice: null,
+        highPriceMs: null,
         lowPrice: null,
+        lowPriceMs: null,
         priceRangeAbsolute: null,
         priceRangePct: null,
         maxDrawdownPct: null,
         maxDrawdownPeakMs: null,
+        maxDrawdownPeakPrice: null,
         maxDrawdownTroughMs: null,
+        maxDrawdownTroughPrice: null,
         realizedVolatilityPct: null,
         totalVolume: null,
       },
@@ -102,12 +106,16 @@ export function analyzeRange(input: AnalyzeRangeInput): RangeAnalysisResult {
   const returnPct = startOpen !== 0 ? (returnAbsolute / Math.abs(startOpen)) * 100 : null;
 
   let highPrice = -Infinity;
+  let highPriceMs: EpochMs | null = null;
   let lowPrice = Infinity;
+  let lowPriceMs: EpochMs | null = null;
   let runningPeak = -Infinity;
   let runningPeakMs: EpochMs = first.timestampMs;
   let maxDrawdownPct = 0;
   let maxDrawdownPeakMs: EpochMs | null = null;
+  let maxDrawdownPeakPrice: number | null = null;
   let maxDrawdownTroughMs: EpochMs | null = null;
+  let maxDrawdownTroughPrice: number | null = null;
 
   let totalVolume = 0;
   let hasAnyVolume = false;
@@ -116,8 +124,14 @@ export function analyzeRange(input: AnalyzeRangeInput): RangeAnalysisResult {
 
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i]!;
-    if (c.high > highPrice) highPrice = c.high;
-    if (c.low < lowPrice) lowPrice = c.low;
+    if (c.high > highPrice) {
+      highPrice = c.high;
+      highPriceMs = c.timestampMs;
+    }
+    if (c.low < lowPrice) {
+      lowPrice = c.low;
+      lowPriceMs = c.timestampMs;
+    }
 
     if (c.high > runningPeak) {
       runningPeak = c.high;
@@ -129,7 +143,9 @@ export function analyzeRange(input: AnalyzeRangeInput): RangeAnalysisResult {
       if (ddPct < maxDrawdownPct) {
         maxDrawdownPct = ddPct;
         maxDrawdownPeakMs = runningPeakMs;
+        maxDrawdownPeakPrice = runningPeak;
         maxDrawdownTroughMs = c.timestampMs;
+        maxDrawdownTroughPrice = c.low;
       }
     }
 
@@ -191,12 +207,16 @@ export function analyzeRange(input: AnalyzeRangeInput): RangeAnalysisResult {
       returnAbsolute,
       returnPct,
       highPrice,
+      highPriceMs,
       lowPrice,
+      lowPriceMs,
       priceRangeAbsolute,
       priceRangePct,
       maxDrawdownPct,
       maxDrawdownPeakMs,
+      maxDrawdownPeakPrice,
       maxDrawdownTroughMs,
+      maxDrawdownTroughPrice,
       realizedVolatilityPct,
       totalVolume: hasAnyVolume ? totalVolume : null,
     },

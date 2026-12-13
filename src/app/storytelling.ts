@@ -40,7 +40,7 @@ export function renderRangeStorytelling(
   const covWidth = m.coverageRatio !== null ? Math.min(100, Math.max(0, m.coverageRatio * 100)) : 0;
 
   return `
-    <div class="apex-story-card">
+    <div class="apex-story-card" data-highlight-metric="return" title="Hover to highlight Start, End &amp; Return on chart" style="cursor:default;">
       <div class="apex-story-head">
         <span class="apex-story-label">Period Return</span>
         <span class="apex-story-value" style="color:${retColor};">${m.returnPct !== null ? `${m.returnPct >= 0 ? '+' : ''}${m.returnPct.toFixed(2)}%` : 'Unavailable'}</span>
@@ -48,7 +48,7 @@ export function renderRangeStorytelling(
       <p class="apex-story-explain">${esc(retText)}</p>
     </div>
 
-    <div class="apex-story-card">
+    <div class="apex-story-card" data-highlight-metric="drawdown" title="Hover to highlight Peak-to-Trough Drawdown on chart" style="cursor:default;">
       <div class="apex-story-head">
         <span class="apex-story-label">Largest Drop (Max Drawdown)</span>
         <span class="apex-story-value" style="color:var(--apex-bear);">${m.maxDrawdownPct !== null ? `${m.maxDrawdownPct.toFixed(2)}%` : 'Unavailable'}</span>

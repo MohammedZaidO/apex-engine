@@ -35,12 +35,16 @@ export interface RangeAnalysisMetrics {
   readonly returnAbsolute: number | null;
   readonly returnPct: number | null;
   readonly highPrice: number | null;
+  readonly highPriceMs: EpochMs | null;
   readonly lowPrice: number | null;
+  readonly lowPriceMs: EpochMs | null;
   readonly priceRangeAbsolute: number | null;
   readonly priceRangePct: number | null;
   readonly maxDrawdownPct: number | null;
   readonly maxDrawdownPeakMs: EpochMs | null;
+  readonly maxDrawdownPeakPrice: number | null;
   readonly maxDrawdownTroughMs: EpochMs | null;
+  readonly maxDrawdownTroughPrice: number | null;
   readonly realizedVolatilityPct: number | null;
   readonly totalVolume: number | null;
 }
