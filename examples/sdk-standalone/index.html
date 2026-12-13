@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>APEX Engine — Standalone SDK Example</title>
+  <style>
+    body { margin: 0; background: #0B0E11; color: #E6EDF3; font-family: system-ui, sans-serif; padding: 16px; }
+    #chart { width: 100%; height: 420px; border: 1px solid #222933; border-radius: 6px; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <h2 style="margin:0 0 12px 0;font-size:15px;">APEX Engine Standalone UMD SDK Example</h2>
+  <div id="chart"></div>
+  <!-- Run `npm run build:sdk` first so ../../dist-sdk/apex-engine.umd.js exists -->
+  <script src="../../dist-sdk/apex-engine.umd.js"></script>
+  <script>
+    const chart = ApexEngine.createChart(document.getElementById('chart'));
+    chart.setSeries({ id: 'btc-usd', symbol: 'BTC/USD', assetClass: 'crypto', pricePrecision: 2 });
+    chart.setTimeframe('1m');
+    const t0 = Date.now() - 60 * 60_000;
+    const bars = Array.from({ length: 60 }, (_, i) => {
+      const o = 94000 + Math.sin(i / 6) * 250;
+      const c = o + Math.cos(i / 4) * 90;
+      return { timestampMs: t0 + i * 60_000, open: o, high: Math.max(o, c) + 45, low: Math.min(o, c) - 45, close: c, volume: 20 + (i % 15) };
+    });
+    chart.setHistory(bars, { mode: 'replace', timeframe: '1m' });
+    const receipt = chart.pushUpdate({
+      kind: 'tick',
+      symbol: 'BTC/USD',
+      timestampMs: Date.now(),
+      price: bars[bars.length - 1].close + 12.5,
+      sequenceId: 'demo-seq-1',
+    });
+    console.log('UpdateReceipt:', receipt);
+  </script>
+</body>
+</html>

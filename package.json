@@ -4,9 +4,27 @@
   "private": true,
   "description": "APEX Engine — Market intelligence. Engineered from the ground up.",
   "type": "module",
+  "main": "./dist-sdk/apex-engine.umd.js",
+  "module": "./dist-sdk/apex-engine.esm.js",
+  "types": "./dist-sdk/types/sdk.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist-sdk/types/sdk.d.ts",
+      "import": "./dist-sdk/apex-engine.esm.js",
+      "browser": "./dist-sdk/apex-engine.umd.js"
+    },
+    "./core": {
+      "types": "./dist-sdk/types/core/index.d.ts",
+      "import": "./dist-sdk/apex-engine.esm.js"
+    }
+  },
+  "files": [
+    "dist-sdk"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "npm run typecheck && vite build",
+    "build:sdk": "rm -rf dist-sdk && npm run typecheck && tsc -p tsconfig.sdk.json && vite build --config vite.sdk.config.ts",
     "preview": "vite preview",
     "typecheck:core": "tsc -p tsconfig.core.json --noEmit",
     "typecheck": "npm run typecheck:core && tsc -p tsconfig.json --noEmit",
