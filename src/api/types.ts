@@ -52,6 +52,20 @@ export interface DeepPartialChartOptions {
  * Raw series data is kept private inside the instance and never attached
  * to global variables or DOM nodes.
  */
+export interface ChartDiagnostics {
+  readonly totalBarCount: number;
+  readonly visibleBarCount: number;
+  readonly devicePixelRatio: number;
+  readonly totalFrames: number;
+  readonly baseFrames: number;
+  readonly overlayFrames: number;
+  readonly lastFrameMs: number;
+  readonly p50FrameMs: number;
+  readonly p95FrameMs: number;
+  readonly p99FrameMs: number;
+  readonly lastIngestionMs: number;
+}
+
 export interface ApexChartHandle {
   setSeries(descriptor: SeriesDescriptor): void;
   setHistory(candles: readonly Candle[], options?: HistoryLoadOptions): HistoryLoadReceipt;
@@ -73,6 +87,7 @@ export interface ApexChartHandle {
   subscribe<K extends ChartEventType>(event: K, listener: ChartEventListener<K>): Unsubscribe;
   getRangeAnalysis(range: TimeRange): RangeAnalysisResult;
   getDataQuality(range?: TimeRange): DataQualityReport;
+  getDiagnostics(): ChartDiagnostics;
   setConnectionState(state: FeedConnectionState): void;
   destroy(): void;
 }

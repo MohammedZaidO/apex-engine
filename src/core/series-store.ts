@@ -105,7 +105,6 @@ export class SeriesStore {
   #outOfOrderPolicy: OutOfOrderPolicy;
   #maxSeenEventIds: number;
   #seenEventIds = new Set<string>();
-  #seenEventOrder: string[] = [];
 
   constructor(config: SeriesStoreConfig = {}) {
     this.#timeframe = config.timeframe ?? '1m';
@@ -137,7 +136,6 @@ export class SeriesStore {
   clear(): void {
     this.#bars = [];
     this.#seenEventIds.clear();
-    this.#seenEventOrder = [];
   }
 
   getBarAt(index: number): Candle | null {
@@ -282,7 +280,6 @@ export class SeriesStore {
 
     if (mode === 'replace') {
       this.#seenEventIds.clear();
-      this.#seenEventOrder = [];
       this.#bars = dedupedIncoming;
       evictedCount = this.#enforceMaxBars();
     } else {
@@ -549,9 +546,25 @@ export class SeriesStore {
             barAdded: false,
           };
         }
+        if (event.revision !== undefined && event.revision < existing.revision) {
+          return {
+            receipt: {
+              status: 'out_of_order',
+              timestampMs: incoming.timestampMs,
+              reason: `Stale correction revision ${event.revision} < stored revision ${existing.revision}.`,
+            },
+            affectedIndex: idx,
+            barAdded: false,
+          };
+        }
         const prev = toPublicCandle(existing);
         const nextRev = event.revision ?? existing.revision + 1;
-        this.#bars[idx] = fromCandle(incoming, nextRev);
+        const revised = fromCandle(incoming, nextRev);
+        // Preserve tick high-water/low-water timestamps so delayed ticks cannot overwrite close
+        revised.firstTickTimestampMs = Math.min(existing.firstTickTimestampMs, incoming.timestampMs);
+        revised.lastTickTimestampMs = Math.max(existing.lastTickTimestampMs, incoming.timestampMs);
+        revised.lastTickFingerprint = existing.lastTickFingerprint;
+        this.#bars[idx] = revised;
         return {
           receipt: { status: 'corrected', timestampMs: incoming.timestampMs },
           affectedIndex: idx,
@@ -603,7 +616,11 @@ export class SeriesStore {
         };
       }
       const prev = toPublicCandle(lastBar);
-      this.#bars[lastIdx] = fromCandle(incoming, event.revision ?? lastBar.revision + 1);
+      const updated = fromCandle(incoming, event.revision ?? lastBar.revision + 1);
+      updated.firstTickTimestampMs = Math.min(lastBar.firstTickTimestampMs, incoming.timestampMs);
+      updated.lastTickTimestampMs = Math.max(lastBar.lastTickTimestampMs, incoming.timestampMs);
+      updated.lastTickFingerprint = lastBar.lastTickFingerprint;
+      this.#bars[lastIdx] = updated;
       return {
         receipt: { status: 'accepted', timestampMs: incoming.timestampMs },
         affectedIndex: lastIdx,
@@ -659,9 +676,9 @@ export class SeriesStore {
 
   #recordEventId(key: string): void {
     this.#seenEventIds.add(key);
-    this.#seenEventOrder.push(key);
-    if (this.#seenEventOrder.length > this.#maxSeenEventIds) {
-      const oldest = this.#seenEventOrder.shift();
+    // O(1) amortized FIFO eviction using JS Set insertion order (eliminates O(N) Array.shift)
+    if (this.#seenEventIds.size > this.#maxSeenEventIds) {
+      const oldest = this.#seenEventIds.values().next().value;
       if (oldest !== undefined) {
         this.#seenEventIds.delete(oldest);
       }

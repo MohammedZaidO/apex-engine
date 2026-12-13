@@ -111,6 +111,15 @@ export class CanvasChartRenderer {
   #destroyed = false;
   #getFrameData: () => RenderFrameData;
 
+  #frameTimes = new Float64Array(120);
+  #frameSampleCount = 0;
+  #frameSampleCursor = 0;
+  #totalFrames = 0;
+  #baseFrames = 0;
+  #overlayFrames = 0;
+  #lastFrameMs = 0;
+  #lastVisibleBarCount = 0;
+
   constructor(container: HTMLElement, getFrameData: () => RenderFrameData) {
     this.#container = container;
     this.#getFrameData = getFrameData;
@@ -234,16 +243,67 @@ export class CanvasChartRenderer {
     });
   }
 
+  getMetrics(): {
+    readonly devicePixelRatio: number;
+    readonly totalFrames: number;
+    readonly baseFrames: number;
+    readonly overlayFrames: number;
+    readonly visibleBarCount: number;
+    readonly lastFrameMs: number;
+    readonly p50FrameMs: number;
+    readonly p95FrameMs: number;
+    readonly p99FrameMs: number;
+  } {
+    const n = this.#frameSampleCount;
+    let p50 = 0;
+    let p95 = 0;
+    let p99 = 0;
+    if (n > 0) {
+      const sorted = Array.from(this.#frameTimes.subarray(0, n)).sort((a, b) => a - b);
+      p50 = sorted[Math.min(n - 1, Math.floor(n * 0.5))]!;
+      p95 = sorted[Math.min(n - 1, Math.floor(n * 0.95))]!;
+      p99 = sorted[Math.min(n - 1, Math.floor(n * 0.99))]!;
+    }
+    return {
+      devicePixelRatio: this.#dpr,
+      totalFrames: this.#totalFrames,
+      baseFrames: this.#baseFrames,
+      overlayFrames: this.#overlayFrames,
+      visibleBarCount: this.#lastVisibleBarCount,
+      lastFrameMs: this.#lastFrameMs,
+      p50FrameMs: p50,
+      p95FrameMs: p95,
+      p99FrameMs: p99,
+    };
+  }
+
   #flush(): void {
     if (this.#destroyed) return;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const frame = this.#getFrameData();
+    this.#lastVisibleBarCount = frame.visibleCandles.length;
+    let painted = false;
     if (this.#baseDirty) {
       this.#baseDirty = false;
       this.#drawBase(frame);
+      this.#baseFrames++;
+      painted = true;
     }
     if (this.#overlayDirty) {
       this.#overlayDirty = false;
       this.#drawOverlay(frame);
+      this.#overlayFrames++;
+      painted = true;
+    }
+    if (painted) {
+      const dt = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+      this.#lastFrameMs = dt;
+      this.#totalFrames++;
+      this.#frameTimes[this.#frameSampleCursor] = dt;
+      this.#frameSampleCursor = (this.#frameSampleCursor + 1) % this.#frameTimes.length;
+      if (this.#frameSampleCount < this.#frameTimes.length) {
+        this.#frameSampleCount++;
+      }
     }
   }
 

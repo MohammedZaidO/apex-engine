@@ -101,6 +101,7 @@ function mountTerminal(root: HTMLElement): void {
             <div class="apex-segmented">
               <button type="button" id="tab-range" class="apex-btn is-active">Range</button>
               <button type="button" id="tab-integrity" class="apex-btn">Integrity</button>
+              <button type="button" id="tab-diagnostics" class="apex-btn">Diag</button>
             </div>
             <button type="button" id="apex-close-inspector" class="apex-btn" aria-label="Close inspector">&times;</button>
           </div>
@@ -134,6 +135,7 @@ function mountTerminal(root: HTMLElement): void {
   const inspectorBody = root.querySelector<HTMLElement>('#apex-inspector-body')!;
   const tabRangeBtn = root.querySelector<HTMLButtonElement>('#tab-range')!;
   const tabIntegrityBtn = root.querySelector<HTMLButtonElement>('#tab-integrity')!;
+  const tabDiagBtn = root.querySelector<HTMLButtonElement>('#tab-diagnostics')!;
   const closeInspectorBtn = root.querySelector<HTMLButtonElement>('#apex-close-inspector')!;
 
   const ohlcO = root.querySelector<HTMLElement>('#ohlc-o')!;
@@ -151,7 +153,8 @@ function mountTerminal(root: HTMLElement): void {
   let activeTimeframe: Timeframe = '1m';
   let lensEnabled = true;
   let rangeModeEnabled = false;
-  let activeTab: 'range' | 'integrity' = 'range';
+  let activeTab: 'range' | 'integrity' | 'diagnostics' = 'range';
+  let selectedEventId: string | null = null;
   let latestAnalysis: RangeAnalysisResult | null = null;
   let showJsonPreview = false;
   let referenceOpen = activeInstrument.basePrice;
@@ -328,12 +331,80 @@ function mountTerminal(root: HTMLElement): void {
         : '<li class="apex-muted-note">No bar gaps detected in current series.</li>';
 
     const recentEvents = [...report.events].reverse().slice(0, 12);
+    const activeEvent =
+      (selectedEventId ? recentEvents.find((e) => e.id === selectedEventId) : null) ??
+      recentEvents[0] ??
+      null;
+
+    function describeEventOutcome(ev: (typeof recentEvents)[number]): {
+      recovery: string;
+      uncertainty: string;
+    } {
+      switch (ev.kind) {
+        case 'duplicate_update':
+          return {
+            recovery: 'Deduplicated cleanly via sequenceId/payload identity; OHLCV unaffected.',
+            uncertainty: 'None for stored candle; upstream feed may still be replaying frames.',
+          };
+        case 'out_of_order_update':
+          return {
+            recovery: 'Quarantined against closed bar or merged without overwriting newer close.',
+            uncertainty: 'Upstream transport reordering may indicate congested network path.',
+          };
+        case 'historical_correction':
+          return {
+            recovery: 'Authoritative revision applied and revision counter incremented.',
+            uncertainty: 'Prior analytics snapshots computed before correction should be refreshed.',
+          };
+        case 'missing_interval':
+          return {
+            recovery: 'Gap flagged on Canvas; bounded reconnect/backfill reconciliation active.',
+            uncertainty: 'Bars inside the missing window remain unconfirmed until authoritative backfill arrives.',
+          };
+        case 'feed_reconnected':
+          return {
+            recovery: 'Stream restored and backfill reconciliation triggered.',
+            uncertainty: 'Verify gap list for any intervals unavailable from historical endpoint.',
+          };
+        case 'stale_feed':
+          return {
+            recovery: 'Watchdog alerted stale stream; reconnect recovery initiated.',
+            uncertainty: 'Cannot distinguish silent illiquid market from dropped feed without heartbeat.',
+          };
+        default:
+          return {
+            recovery: 'Payload rejected before mutating SeriesStore invariants.',
+            uncertainty: 'Upstream schema or symbol routing requires inspection.',
+          };
+      }
+    }
+
+    const eventDetailHtml = activeEvent
+      ? (() => {
+          const outcome = describeEventOutcome(activeEvent);
+          return `
+            <div class="apex-sim-lab" style="border-color: rgba(45, 212, 191, 0.35); background: rgba(45, 212, 191, 0.04);">
+              <h3 class="apex-section-title" style="color: var(--apex-accent); margin-bottom: 4px;">Selected Event Breakdown</h3>
+              <div class="apex-kv-grid">
+                <span class="apex-kv-label">What happened</span>
+                <span class="apex-kv-val" style="text-align:right;">${escapeHtml(activeEvent.kind.replace(/_/g, ' '))}</span>
+                <span class="apex-kv-label">When (UTC)</span>
+                <span class="apex-kv-val">${formatUtcTime(activeEvent.detectedAtMs)}</span>
+                <span class="apex-kv-label">Affected data</span>
+                <span class="apex-kv-val">${activeInstrument.descriptor.symbol} @ ${formatUtcTime(activeEvent.timestampMs).slice(11, 19)}</span>
+              </div>
+              <div class="apex-muted-note" style="margin-top:6px;"><strong>Recovery:</strong> ${escapeHtml(outcome.recovery)}</div>
+              <div class="apex-muted-note" style="margin-top:4px;"><strong>Uncertainty:</strong> ${escapeHtml(outcome.uncertainty)}</div>
+            </div>`;
+        })()
+      : '';
+
     const eventsHtml =
       recentEvents.length > 0
         ? recentEvents
             .map(
               (ev) => `
-            <li class="apex-event-item sev-${ev.severity}">
+            <li class="apex-event-item is-clickable sev-${ev.severity}${activeEvent && ev.id === activeEvent.id ? ' is-active' : ''}" data-ev-id="${escapeHtml(ev.id)}">
               <div class="apex-event-meta">
                 <span>${ev.kind.toUpperCase()}</span>
                 <span>${formatUtcTime(ev.detectedAtMs).slice(11, 19)}</span>
@@ -376,9 +447,18 @@ function mountTerminal(root: HTMLElement): void {
       <h3 class="apex-section-title" style="margin-top:12px;">Detected Gaps (Click to Inspect)</h3>
       <ul class="apex-event-list">${gapsHtml}</ul>
 
-      <h3 class="apex-section-title" style="margin-top:12px;">Event Timeline</h3>
+      ${eventDetailHtml}
+
+      <h3 class="apex-section-title" style="margin-top:12px;">Event Timeline (Click to Inspect)</h3>
       <ul class="apex-event-list">${eventsHtml}</ul>
     `;
+
+    for (const el of Array.from(inspectorBody.querySelectorAll<HTMLElement>('[data-ev-id]'))) {
+      el.addEventListener('click', () => {
+        selectedEventId = el.dataset['evId'] ?? null;
+        renderIntegrityTab();
+      });
+    }
 
     // Focus gap on click
     for (const el of Array.from(inspectorBody.querySelectorAll<HTMLElement>('[data-gap-idx]'))) {
@@ -411,14 +491,47 @@ function mountTerminal(root: HTMLElement): void {
     });
   }
 
+  function renderDiagnosticsTab(): void {
+    const d = chart.getDiagnostics();
+    inspectorBody.innerHTML = `
+      <h2 class="apex-section-title">Runtime Diagnostics</h2>
+      <p class="apex-muted-note" style="margin:0 0 10px 0;">
+        Live Canvas 2D paint &amp; core ingestion telemetry measured directly in this browser (120-frame rolling window).
+      </p>
+      <div class="apex-kv-grid">
+        <span class="apex-kv-label">Stored Bars</span>
+        <span class="apex-kv-val">${d.totalBarCount.toLocaleString()}</span>
+        <span class="apex-kv-label">Visible Slice</span>
+        <span class="apex-kv-val">${d.visibleBarCount} bars</span>
+        <span class="apex-kv-label">Device Pixel Ratio</span>
+        <span class="apex-kv-val">${d.devicePixelRatio.toFixed(2)}x</span>
+        <span class="apex-kv-label">Last Paint</span>
+        <span class="apex-kv-val">${d.lastFrameMs.toFixed(2)} ms</span>
+        <span class="apex-kv-label">Frame p50</span>
+        <span class="apex-kv-val">${d.p50FrameMs.toFixed(2)} ms</span>
+        <span class="apex-kv-label">Frame p95</span>
+        <span class="apex-kv-val">${d.p95FrameMs.toFixed(2)} ms</span>
+        <span class="apex-kv-label">Frame p99</span>
+        <span class="apex-kv-val">${d.p99FrameMs.toFixed(2)} ms</span>
+        <span class="apex-kv-label">Last Tick Ingest</span>
+        <span class="apex-kv-val">${d.lastIngestionMs.toFixed(3)} ms</span>
+        <span class="apex-kv-label">Base / Overlay Frames</span>
+        <span class="apex-kv-val">${d.baseFrames} / ${d.overlayFrames}</span>
+      </div>
+    `;
+  }
+
   function renderInspector(): void {
     if (inspectorEl.hidden) return;
     tabRangeBtn.classList.toggle('is-active', activeTab === 'range');
     tabIntegrityBtn.classList.toggle('is-active', activeTab === 'integrity');
+    tabDiagBtn.classList.toggle('is-active', activeTab === 'diagnostics');
     if (activeTab === 'range') {
       renderRangeTab();
-    } else {
+    } else if (activeTab === 'integrity') {
       renderIntegrityTab();
+    } else {
+      renderDiagnosticsTab();
     }
   }
 
@@ -470,7 +583,7 @@ function mountTerminal(root: HTMLElement): void {
     }
   });
 
-  // Periodic live price refresh from latest visible candle
+  // Periodic live price & diagnostics refresh
   const pricePollTimer = setInterval(() => {
     const vr = chart.getVisibleRange();
     if (!vr) return;
@@ -479,6 +592,9 @@ function mountTerminal(root: HTMLElement): void {
       updateLivePrice(analysis.metrics.endClose);
     }
     updateStatusBar(chart.getDataQuality());
+    if (!inspectorEl.hidden && activeTab === 'diagnostics') {
+      renderDiagnosticsTab();
+    }
   }, 1_000);
 
   symbolSelect.addEventListener('change', () => {
@@ -557,6 +673,11 @@ function mountTerminal(root: HTMLElement): void {
 
   tabIntegrityBtn.addEventListener('click', () => {
     activeTab = 'integrity';
+    renderInspector();
+  });
+
+  tabDiagBtn.addEventListener('click', () => {
+    activeTab = 'diagnostics';
     renderInspector();
   });
 

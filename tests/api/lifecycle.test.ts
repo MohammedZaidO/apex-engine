@@ -248,4 +248,46 @@ describe('createChart lifecycle, encapsulation & multi-instance isolation', () =
       restore();
     }
   });
+
+  it('rejects symbol-mismatched ticks and resets integrity/selection state on setSeries()', () => {
+    const restore = installDomGlobals();
+    try {
+      const c = createFakeElement('div');
+      const btc = SYNTHETIC_INSTRUMENTS[0]!;
+      const aapl = SYNTHETIC_INSTRUMENTS[1]!;
+      const chart = createChart(c, { timeframe: '1m' });
+      const btcBars = generateSyntheticHistory({
+        instrument: btc,
+        timeframe: '1m',
+        barCount: 30,
+        endTimestampMs: 1_735_693_200_000,
+      });
+
+      chart.setSeries(btc.descriptor);
+      chart.setHistory(btcBars);
+      chart.setSelectedRange({
+        fromMs: btcBars[0]!.timestampMs,
+        toMs: btcBars[10]!.timestampMs,
+      });
+
+      // Push an AAPL tick into a BTC/USD chart -> MUST be rejected!
+      const bad = chart.pushUpdate({
+        kind: 'tick',
+        symbol: 'AAPL',
+        timestampMs: btcBars[29]!.timestampMs + 5_000,
+        price: 228,
+        sequenceId: 'wrong-sym',
+      });
+      expect(bad.status).toBe('rejected');
+      expect(chart.getDataQuality().summary.invalidPayloadCount).toBe(1);
+
+      // Switching series to AAPL must clear old integrity counters and old selectedRange
+      chart.setSeries(aapl.descriptor);
+      expect(chart.getDataQuality().summary.invalidPayloadCount).toBe(0);
+      expect(chart.getSelectedRange()).toBeNull();
+      chart.destroy();
+    } finally {
+      restore();
+    }
+  });
 });

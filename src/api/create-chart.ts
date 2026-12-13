@@ -35,6 +35,7 @@ import type {
 } from '../renderer/index.ts';
 import type {
   ApexChartHandle,
+  ChartDiagnostics,
   ChartEventListener,
   ChartEventMap,
   ChartEventType,
@@ -96,6 +97,7 @@ export function createChart(
     nowMs: Date.now(),
   }).gaps;
   let gapsDirty = true;
+  let lastIngestionMs = 0;
 
   const listeners = new Map<ChartEventType, Set<ChartEventListener<ChartEventType>>>();
 
@@ -364,7 +366,17 @@ export function createChart(
   return {
     setSeries(nextDescriptor: SeriesDescriptor): void {
       if (!assertAlive()) return;
+      const symbolChanged =
+        nextDescriptor.id !== descriptor.id || nextDescriptor.symbol !== descriptor.symbol;
       descriptor = nextDescriptor;
+      if (symbolChanged) {
+        integrity.reset();
+        crosshair = null;
+        if (selectedRange !== null) {
+          selectedRange = null;
+          emit('rangeSelected', null);
+        }
+      }
       gapsDirty = true;
       renderer.markBaseDirty();
       renderer.markOverlayDirty();
@@ -378,6 +390,9 @@ export function createChart(
         options = { ...options, timeframe: loadOptions.timeframe };
       }
       const outcome = store.setHistory(candles, loadOptions);
+      if (store.length === 0) {
+        crosshair = null;
+      }
       if (loadOptions?.mode === 'prepend') {
         if (loadOptions.preserveVisibleRange !== false) {
           viewport.onBarsPrepended(outcome.prependedCount);
@@ -396,8 +411,23 @@ export function createChart(
       if (!assertAlive()) {
         return { status: 'rejected', timestampMs: 0, reason: 'Chart instance has been destroyed.' };
       }
-      const outcome = store.pushUpdate(event);
       const nowMs = Date.now();
+      if (descriptor.symbol && event.symbol !== descriptor.symbol) {
+        const ts = event.kind === 'tick' ? event.timestampMs : event.candle.timestampMs;
+        const reason = `Symbol mismatch: active series is ${descriptor.symbol}, received ${event.symbol}.`;
+        const dq = integrity.recordEvent({
+          kind: 'invalid_payload',
+          severity: 'error',
+          timestampMs: ts,
+          detectedAtMs: nowMs,
+          message: reason,
+        });
+        emit('dataQualityEvent', dq);
+        return { status: 'rejected', timestampMs: ts, reason };
+      }
+      const tIngest0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const outcome = store.pushUpdate(event);
+      lastIngestionMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tIngest0;
 
       if (outcome.receipt.status === 'duplicate') {
         const dq = integrity.recordEvent({
@@ -588,6 +618,23 @@ export function createChart(
         range,
         nowMs: Date.now(),
       });
+    },
+
+    getDiagnostics(): ChartDiagnostics {
+      const m = renderer.getMetrics();
+      return {
+        totalBarCount: store.length,
+        visibleBarCount: m.visibleBarCount,
+        devicePixelRatio: m.devicePixelRatio,
+        totalFrames: m.totalFrames,
+        baseFrames: m.baseFrames,
+        overlayFrames: m.overlayFrames,
+        lastFrameMs: m.lastFrameMs,
+        p50FrameMs: m.p50FrameMs,
+        p95FrameMs: m.p95FrameMs,
+        p99FrameMs: m.p99FrameMs,
+        lastIngestionMs,
+      };
     },
 
     setConnectionState(state: FeedConnectionState): void {
