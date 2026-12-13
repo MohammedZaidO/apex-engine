@@ -17,6 +17,8 @@ import {
   MarketReplayController,
   SYNTHETIC_INSTRUMENTS,
   SyntheticFaultAdapter,
+  TWELVE_DATA_SUPPORTED_TIMEFRAMES,
+  TwelveDataAdapter,
   generateSyntheticHistory,
 } from '../feeds/index.ts';
 import type { ReplaySpeed, SyntheticInstrument } from '../feeds/index.ts';
@@ -54,9 +56,12 @@ function mountTerminal(root: HTMLElement): void {
             <span id="apex-live-price" class="apex-price-value">—</span>
             <span id="apex-live-delta" class="apex-price-delta">—</span>
           </div>
-          <span id="apex-mode-badge" class="apex-sim-badge" title="Deterministic simulated stream until official Twelve Data credentials are connected">
+          <span id="apex-mode-badge" class="apex-sim-badge" title="Explicit feed mode indicator">
             SIMULATED STREAM
           </span>
+          <button type="button" id="apex-feed-mode-btn" class="apex-btn apex-btn-outline" title="Explicitly switch between local Twelve Data live gateway and simulated stream">
+            Connect Live
+          </button>
         </div>
 
         <div class="apex-topbar-group">
@@ -131,6 +136,7 @@ function mountTerminal(root: HTMLElement): void {
 
   const symbolSelect = root.querySelector<HTMLSelectElement>('#apex-symbol')!;
   const modeBadgeEl = root.querySelector<HTMLElement>('#apex-mode-badge')!;
+  const feedModeBtn = root.querySelector<HTMLButtonElement>('#apex-feed-mode-btn')!;
   const livePriceEl = root.querySelector<HTMLElement>('#apex-live-price')!;
   const liveDeltaEl = root.querySelector<HTMLElement>('#apex-live-delta')!;
   const tfGroup = root.querySelector<HTMLElement>('#apex-tf-group')!;
@@ -191,6 +197,7 @@ function mountTerminal(root: HTMLElement): void {
     renderMode: 'candlestick',
   });
 
+  let feedMode: 'simulated' | 'live' = 'simulated';
   const faultAdapter = new SyntheticFaultAdapter(1_000);
   const feedManager = new MarketFeedManager(chart, faultAdapter, {
     staleThresholdMs: 4_500,
@@ -198,10 +205,56 @@ function mountTerminal(root: HTMLElement): void {
     maxReconnectDelayMs: 10_000,
     historyLimit: 240,
   });
+  const twelveDataAdapter = new TwelveDataAdapter({
+    onMetadataChange: () => {
+      syncModeBadge();
+      if (!inspectorEl.hidden && activeTab === 'integrity') {
+        renderIntegrityTab();
+      }
+    },
+  });
+  const liveFeedManager = new MarketFeedManager(chart, twelveDataAdapter, {
+    staleThresholdMs: 20_000,
+    baseReconnectDelayMs: 1_500,
+    maxReconnectDelayMs: 15_000,
+    minHistoryRequestIntervalMs: 1_500,
+    historyLimit: 180,
+  });
   const replayController = new MarketReplayController(chart, 500);
-  replayController.subscribe(() => {
+
+  function syncModeBadge(): void {
     const rs = replayController.getState();
-    modeBadgeEl.textContent = rs.active ? 'SIMULATED REPLAY' : 'SIMULATED STREAM';
+    if (feedMode === 'live') {
+      const ex = twelveDataAdapter.getMetadata().exchange;
+      modeBadgeEl.textContent = ex ? `LIVE — TWELVE DATA · ${ex}` : 'LIVE — TWELVE DATA';
+      modeBadgeEl.style.color = '#10B981';
+      modeBadgeEl.style.borderColor = 'rgba(16, 185, 129, 0.45)';
+      modeBadgeEl.style.background = 'rgba(16, 185, 129, 0.12)';
+      feedModeBtn.textContent = 'Switch to Sim';
+    } else if (rs.active) {
+      modeBadgeEl.textContent = 'SIMULATED REPLAY';
+      modeBadgeEl.style.color = '';
+      modeBadgeEl.style.borderColor = '';
+      modeBadgeEl.style.background = '';
+      feedModeBtn.textContent = 'Connect Live';
+    } else {
+      modeBadgeEl.textContent = 'SIMULATED STREAM';
+      modeBadgeEl.style.color = '';
+      modeBadgeEl.style.borderColor = '';
+      modeBadgeEl.style.background = '';
+      feedModeBtn.textContent = 'Connect Live';
+    }
+    // Disable unsupported 1s historical timeframe in live mode (never fabricate 1s history from 1m)
+    for (const btn of Array.from(tfGroup.querySelectorAll<HTMLButtonElement>('button[data-tf]'))) {
+      const tf = btn.dataset['tf'] as Timeframe;
+      const unsupportedLive = feedMode === 'live' && !TWELVE_DATA_SUPPORTED_TIMEFRAMES.includes(tf);
+      btn.disabled = unsupportedLive;
+      btn.style.opacity = unsupportedLive ? '0.35' : '';
+    }
+  }
+
+  replayController.subscribe(() => {
+    syncModeBadge();
     if (!inspectorEl.hidden && activeTab === 'integrity') {
       renderIntegrityTab();
     }
@@ -492,37 +545,58 @@ function mountTerminal(root: HTMLElement): void {
       </div>
 
       <div class="apex-sim-lab">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-          <h3 class="apex-section-title" style="color: var(--apex-warn); margin: 0;">${replayController.getState().active ? 'Deterministic Replay Lab' : 'Fault Simulation Lab'}</h3>
-          <button type="button" id="sim-toggle-replay" class="apex-btn">${replayController.getState().active ? 'Exit Replay' : 'Enter Replay'}</button>
-        </div>
         ${
-          replayController.getState().active
+          feedMode === 'live'
             ? (() => {
-                const rs = replayController.getState();
+                const lm = twelveDataAdapter.getMetadata();
+                const ageSec = lm.lastProviderEventMs !== null ? `${Math.max(0, Math.round((Date.now() - lm.lastProviderEventMs) / 1000))}s ago` : '—';
                 return `
-                  <p class="apex-muted-note" style="margin:0 0 6px 0;">Zero-leakage synthetic replay (${rs.cursor}/${rs.totalBars} bars). Not live market data.</p>
-                  <input type="range" id="replay-scrub" min="1" max="${rs.totalBars}" value="${rs.cursor}" style="width:100%;margin-bottom:6px;" />
-                  <div class="apex-sim-lab-grid">
-                    <button type="button" id="replay-play" class="apex-btn apex-btn-outline">${rs.playing ? 'Pause' : 'Play'}</button>
-                    <button type="button" id="replay-step" class="apex-btn apex-btn-outline">Step +1</button>
-                    <button type="button" id="replay-restart" class="apex-btn apex-btn-outline">Restart</button>
-                    <button type="button" id="replay-speed" class="apex-btn apex-btn-outline">Speed: ${rs.speed}x</button>
-                    <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Dup Fault</button>
-                    <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Delayed Fault</button>
-                    <button type="button" id="sim-gap" class="apex-btn apex-btn-outline">Missing Gap</button>
-                    <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect</button>
-                  </div>`;
+                  <h3 class="apex-section-title" style="color: #10B981; margin: 0 0 6px 0;">Live Market — Twelve Data</h3>
+                  <div class="apex-kv-grid">
+                    <span class="apex-kv-label">Exchange</span>
+                    <span class="apex-kv-val">${escapeHtml(lm.exchange ?? 'Twelve Data')}</span>
+                    <span class="apex-kv-label">Subscribe Ack</span>
+                    <span class="apex-kv-val">${lm.lastSubscribeAck.toUpperCase()}</span>
+                    <span class="apex-kv-label">Live Events</span>
+                    <span class="apex-kv-val">${lm.receivedPriceEvents}</span>
+                    <span class="apex-kv-label">Last Event</span>
+                    <span class="apex-kv-val">${formatUtcTime(lm.lastProviderEventMs).slice(11, 19)} (${ageSec})</span>
+                  </div>
+                  <p class="apex-muted-note" style="margin:6px 0 0 0;">Synthetic fault injection is isolated and disabled in genuine live mode. Switch to Simulated Stream to run fault labs.</p>`;
               })()
             : `
-              <p class="apex-muted-note" style="margin: 0;">Inject real faults into the live engine pipeline to verify reconciliation &amp; recovery:</p>
-              <div class="apex-sim-lab-grid">
-                <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Inject Duplicate</button>
-                <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Inject Out-of-Order</button>
-                <button type="button" id="sim-corr" class="apex-btn apex-btn-outline">Inject Correction</button>
-                <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect + Backfill</button>
-                <button type="button" id="sim-stale" class="apex-btn apex-btn-outline" style="grid-column: span 2;">Simulate Stale Stream (5s)</button>
-              </div>`
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                <h3 class="apex-section-title" style="color: var(--apex-warn); margin: 0;">${replayController.getState().active ? 'Deterministic Replay Lab' : 'Fault Simulation Lab'}</h3>
+                <button type="button" id="sim-toggle-replay" class="apex-btn">${replayController.getState().active ? 'Exit Replay' : 'Enter Replay'}</button>
+              </div>
+              ${
+                replayController.getState().active
+                  ? (() => {
+                      const rs = replayController.getState();
+                      return `
+                        <p class="apex-muted-note" style="margin:0 0 6px 0;">Zero-leakage synthetic replay (${rs.cursor}/${rs.totalBars} bars). Not live market data.</p>
+                        <input type="range" id="replay-scrub" min="1" max="${rs.totalBars}" value="${rs.cursor}" style="width:100%;margin-bottom:6px;" />
+                        <div class="apex-sim-lab-grid">
+                          <button type="button" id="replay-play" class="apex-btn apex-btn-outline">${rs.playing ? 'Pause' : 'Play'}</button>
+                          <button type="button" id="replay-step" class="apex-btn apex-btn-outline">Step +1</button>
+                          <button type="button" id="replay-restart" class="apex-btn apex-btn-outline">Restart</button>
+                          <button type="button" id="replay-speed" class="apex-btn apex-btn-outline">Speed: ${rs.speed}x</button>
+                          <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Dup Fault</button>
+                          <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Delayed Fault</button>
+                          <button type="button" id="sim-gap" class="apex-btn apex-btn-outline">Missing Gap</button>
+                          <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect</button>
+                        </div>`;
+                    })()
+                  : `
+                    <p class="apex-muted-note" style="margin: 0;">Inject real faults into the live engine pipeline to verify reconciliation &amp; recovery:</p>
+                    <div class="apex-sim-lab-grid">
+                      <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Inject Duplicate</button>
+                      <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Inject Out-of-Order</button>
+                      <button type="button" id="sim-corr" class="apex-btn apex-btn-outline">Inject Correction</button>
+                      <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect + Backfill</button>
+                      <button type="button" id="sim-stale" class="apex-btn apex-btn-outline" style="grid-column: span 2;">Simulate Stale Stream (5s)</button>
+                    </div>`
+              }`
         }
       </div>
 
@@ -661,7 +735,21 @@ function mountTerminal(root: HTMLElement): void {
   async function loadInstrumentAndStream(): Promise<void> {
     latestAnalysis = null;
     referenceOpen = activeInstrument.basePrice;
-    await feedManager.connect(activeInstrument.descriptor, activeTimeframe);
+    syncModeBadge();
+    if (feedMode === 'live') {
+      feedManager.stop();
+      replayController.exit();
+      if (!TWELVE_DATA_SUPPORTED_TIMEFRAMES.includes(activeTimeframe)) {
+        activeTimeframe = '1m';
+        for (const btn of Array.from(tfGroup.querySelectorAll<HTMLButtonElement>('button[data-tf]'))) {
+          btn.classList.toggle('is-active', btn.dataset['tf'] === activeTimeframe);
+        }
+      }
+      await liveFeedManager.connect(activeInstrument.descriptor, activeTimeframe);
+    } else {
+      liveFeedManager.stop();
+      await feedManager.connect(activeInstrument.descriptor, activeTimeframe);
+    }
     const vr = chart.getVisibleRange();
     if (vr) {
       const analysis = chart.getRangeAnalysis({ fromMs: vr.fromMs, toMs: vr.toMs });
@@ -671,6 +759,24 @@ function mountTerminal(root: HTMLElement): void {
     updateStatusBar(chart.getDataQuality());
     renderInspector();
   }
+
+  feedModeBtn.addEventListener('click', () => {
+    void (async () => {
+      if (feedMode === 'live') {
+        feedMode = 'simulated';
+        await loadInstrumentAndStream();
+        return;
+      }
+      const health = await twelveDataAdapter.checkGatewayHealth();
+      if (!health.ok || !health.configured) {
+        feedModeBtn.textContent = 'Gateway Offline';
+        setTimeout(() => syncModeBadge(), 2000);
+        return;
+      }
+      feedMode = 'live';
+      await loadInstrumentAndStream();
+    })();
+  });
 
   chart.subscribe('crosshairMove', (payload) => {
     if (payload.candle) {
@@ -836,11 +942,23 @@ function mountTerminal(root: HTMLElement): void {
     clearInterval(pricePollTimer);
     playground.destroy();
     replayController.destroy();
+    liveFeedManager.destroy();
     feedManager.destroy();
     chart.destroy();
   });
 
-  void loadInstrumentAndStream();
+  // Explicit opt-in via ?mode=live when running alongside the local secure gateway
+  if (new URLSearchParams(window.location.search).get('mode') === 'live') {
+    void (async () => {
+      const health = await twelveDataAdapter.checkGatewayHealth();
+      if (health.ok && health.configured) {
+        feedMode = 'live';
+      }
+      await loadInstrumentAndStream();
+    })();
+  } else {
+    void loadInstrumentAndStream();
+  }
 }
 
 const rootElement = document.getElementById('apex-root');

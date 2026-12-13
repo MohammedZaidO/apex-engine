@@ -30,6 +30,7 @@
     "typecheck": "npm run typecheck:core && tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "gateway": "node server/gateway.mjs",
     "benchmark": "node --experimental-strip-types scripts/benchmark.ts"
   },
   "devDependencies": {

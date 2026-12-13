@@ -44,3 +44,10 @@ export type { FeedManagerConfig, FeedManagerDiagnostics } from './feed-manager.t
 export { SyntheticFaultAdapter } from './fault-simulator.ts';
 export { MarketReplayController } from './replay-controller.ts';
 export type { ReplayFaultScenario, ReplaySpeed, ReplayState } from './replay-controller.ts';
+export {
+  TwelveDataAdapter,
+  TWELVE_DATA_SUPPORTED_TIMEFRAMES,
+  normalizeTwelveDataCandles,
+  parseTwelveDataPriceEvent,
+} from './twelve-data-adapter.ts';
+export type { TwelveDataAdapterOptions, TwelveDataLiveMetadata } from './twelve-data-adapter.ts';
