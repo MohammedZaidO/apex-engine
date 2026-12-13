@@ -14,8 +14,11 @@
 - **Delivered:** Dual-layer High-DPI `CanvasChartRenderer` (base + overlay, dirty-flag `rAF` scheduling, visible-range-only candlestick & line rendering, volume, dynamic axes, live price line/badge, crosshair, range selection overlay, integrity gap bands), `ChartInteractionController` (pan, cursor-anchored wheel zoom, price-axis drag/double-click reset, 2-finger touch pinch/pan, Shift+Drag range select, keyboard shortcuts, `AbortController` teardown), `createChart()` public API (`ApexChartHandle`), graphite-black terminal UI verified on desktop (1440x900) and mobile (390x844) screenshots.
 - **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 25/25 PASS, `build` PASS (17.89 kB gzipped JS).
 
+## Batch 4 — Real-Time Market Infrastructure (Completed)
+- **Delivered:** `MarketFeedManager` (history/live race-condition buffering & replay, `AbortController` + monotonic session token request cancellation, bounded exponential reconnect backoff, post-reconnect backfill reconciliation, stale-connection watchdog, rate-limit pacing, full teardown), `SyntheticFaultAdapter` (clearly labelled deterministic synthetic stream with genuine duplicate, out-of-order, historical correction, disconnect/recover, and stale-stream fault injection). Official Twelve Data protocol remains cleanly decoupled until live credentials/spec are provided.
+- **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 29/29 PASS (5 files), `build` PASS.
+
 ## Remaining Batches
-- **Batch 4:** Real-time market infrastructure, reconnect/backoff/backfill/stale detection, deterministic labelled synthetic stream & fault simulator, Twelve Data adapter scaffold.
 - **Batch 5:** Data Integrity Lens (visual bands, event timeline, simulation lab) & Intelligent Range Inspector (interactive selection, JSON copy/export for AI agents).
 - **Batch 6:** DX examples (vanilla JS, TS, embeddable, multi-instance), developer playground, API reference, JSON schema doc, Flutter portability guide, `destroy()` leak audit.
 - **Batch 7:** Comprehensive tests, reproducible 1k/10k/100k candle benchmarks, bundle/security audit, GitHub Actions CI.

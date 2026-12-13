@@ -39,3 +39,6 @@ export {
   generateSyntheticHistory,
 } from './synthetic-feed.ts';
 export type { SyntheticInstrument, SyntheticStreamHandlers } from './synthetic-feed.ts';
+export { MarketFeedManager, computeBackoffDelayMs } from './feed-manager.ts';
+export type { FeedManagerConfig } from './feed-manager.ts';
+export { SyntheticFaultAdapter } from './fault-simulator.ts';
