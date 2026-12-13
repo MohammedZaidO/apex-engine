@@ -199,6 +199,18 @@ export function renderHelpModalContent(): string {
     <p class="apex-muted-note" style="margin:0 0 8px 0;font-size:11px;">
       <strong>Modes:</strong> <code>LIVE — TWELVE DATA</code> connects via your local secure gateway (zero keys in browser). <code>SIMULATED STREAM</code> and <code>SIMULATED REPLAY</code> are deterministic synthetic feeds for testing and public demo use.
     </p>
+    <div style="margin:8px 0;padding:8px;background:#0b0e11;border:1px solid #232a35;border-radius:4px;">
+      <div style="font-size:10.5px;font-weight:700;color:#2dd4bf;margin-bottom:5px;text-transform:uppercase;letter-spacing:0.05em;">Optional 7-Step Judge Walkthrough</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+        <button type="button" class="apex-btn apex-btn-outline" data-walk="1">1. Chart View</button>
+        <button type="button" class="apex-btn apex-btn-outline" data-walk="2">2. Provenance</button>
+        <button type="button" class="apex-btn apex-btn-outline" data-walk="3">3. Integrity</button>
+        <button type="button" class="apex-btn apex-btn-outline" data-walk="4">4. Compare A/B</button>
+        <button type="button" class="apex-btn apex-btn-outline" data-walk="5">5. Agent JSON</button>
+        <button type="button" class="apex-btn apex-btn-outline" data-walk="6">6. Replay Lab</button>
+        <button type="button" class="apex-btn apex-btn-outline" data-walk="7" style="grid-column:span 2;">7. Open API Lab &amp; SDK Evidence</button>
+      </div>
+    </div>
     <div class="apex-actions-row">
       <button type="button" id="apex-help-reset-view" class="apex-btn apex-btn-outline">Reset Chart View</button>
     </div>

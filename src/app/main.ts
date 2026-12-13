@@ -107,6 +107,7 @@ function mountTerminal(root: HTMLElement): void {
       <div id="apex-onboarding-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;background:#101720;border-bottom:1px solid #1f2a38;font-size:11px;color:#9fb0c4;" hidden>
         <span><strong style="color:#2dd4bf;">APEX Engine</strong> · Drag to pan · Scroll to zoom · Click any candle for <strong>Provenance Microscope</strong> · <strong>Shift+Drag</strong> for Range Analytics · Press <strong>?</strong> for shortcuts</span>
         <span style="display:inline-flex;gap:6px;flex-shrink:0;">
+          <button type="button" id="apex-onboard-guide" class="apex-btn apex-btn-outline">Judge Guide</button>
           <button type="button" id="apex-onboard-reset" class="apex-btn">Reset View</button>
           <button type="button" id="apex-onboard-dismiss" class="apex-btn">Dismiss</button>
         </span>
@@ -1066,6 +1067,47 @@ function mountTerminal(root: HTMLElement): void {
         chart.jumpToLive();
         helpPopover.hidden = true;
       });
+      for (const btn of Array.from(helpPopover.querySelectorAll<HTMLButtonElement>('button[data-walk]'))) {
+        btn.addEventListener('click', () => {
+          const step = btn.dataset['walk'];
+          helpPopover.hidden = true;
+          if (step === '1') {
+            chart.setAutoScalePrice(true);
+            chart.jumpToLive();
+          } else if (step === '2') {
+            const vr = chart.getVisibleRange();
+            if (vr) focusedCandleTs = vr.toMs;
+            activeTab = 'integrity';
+            inspectorEl.hidden = false;
+            chart.resize();
+            renderInspector();
+          } else if (step === '3') {
+            if (feedMode === 'simulated' && !replayController.getState().active) {
+              faultAdapter.injectDuplicateTick();
+            }
+            activeTab = 'integrity';
+            inspectorEl.hidden = false;
+            chart.resize();
+            renderInspector();
+          } else if (step === '4') {
+            const vr = chart.getVisibleRange();
+            if (vr) {
+              const mid = Math.round((vr.fromMs + vr.toMs) / 2);
+              pinnedRangeA = chart.getRangeAnalysis({ fromMs: vr.fromMs, toMs: mid });
+              chart.setSelectedRange({ fromMs: mid, toMs: vr.toMs });
+            }
+          } else if (step === '5') {
+            activeTab = 'context';
+            inspectorEl.hidden = false;
+            chart.resize();
+            renderInspector();
+          } else if (step === '6') {
+            expReplayBtn.click();
+          } else if (step === '7') {
+            playground.open();
+          }
+        });
+      }
     }
   }
   helpBtn.addEventListener('click', toggleHelp);
@@ -1087,6 +1129,7 @@ function mountTerminal(root: HTMLElement): void {
     }
     chart.resize();
   });
+  root.querySelector('#apex-onboard-guide')?.addEventListener('click', toggleHelp);
   root.querySelector('#apex-onboard-reset')?.addEventListener('click', () => {
     chart.setAutoScalePrice(true);
     chart.jumpToLive();
