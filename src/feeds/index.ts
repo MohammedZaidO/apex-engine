@@ -8,8 +8,8 @@ import type {
 
 /**
  * Transport-agnostic market feed adapter contract.
- * Official Twelve Data REST/WebSocket protocol will be implemented
- * in a later batch once the official specification is provided.
+ * Official Twelve Data REST/WebSocket protocol will be wired when credentials
+ * and official endpoint specifications are configured.
  */
 export interface MarketFeedAdapter {
   fetchHistory(params: {
@@ -17,6 +17,7 @@ export interface MarketFeedAdapter {
     readonly timeframe: Timeframe;
     readonly range?: TimeRange;
     readonly limit?: number;
+    readonly signal?: AbortSignal;
   }): Promise<readonly Candle[]>;
 
   subscribe(
@@ -31,3 +32,10 @@ export interface MarketFeedAdapter {
 
   disconnect(): void;
 }
+
+export {
+  SYNTHETIC_INSTRUMENTS,
+  SyntheticMarketFeed,
+  generateSyntheticHistory,
+} from './synthetic-feed.ts';
+export type { SyntheticInstrument, SyntheticStreamHandlers } from './synthetic-feed.ts';

@@ -9,8 +9,12 @@
 - **Delivered:** `SeriesStore` (sorted/bounded storage, replace/prepend, explicit event identity deduplication, older-tick close protection, out-of-order quarantine/backfill, authoritative corrections, binary-search queries), `aggregateCandles`, `TimeScale`, `PriceScale` (linear/log/pct), `ViewportManager` (cursor-anchored zoom, prepend stability, live-edge tracking), `IntegrityTracker` (3-state gap classification), `analyzeRange` (`schemaVersion: "1.0.0"`).
 - **Evidence:** `typecheck:core` (ES2022 zero-DOM) PASS, `typecheck` PASS, `test` 25/25 PASS (4 files), `build` PASS.
 
+## Batch 3 — Custom Canvas 2D Renderer, Interactions & Terminal UI (Completed)
+- **Commit:** Pending commit below
+- **Delivered:** Dual-layer High-DPI `CanvasChartRenderer` (base + overlay, dirty-flag `rAF` scheduling, visible-range-only candlestick & line rendering, volume, dynamic axes, live price line/badge, crosshair, range selection overlay, integrity gap bands), `ChartInteractionController` (pan, cursor-anchored wheel zoom, price-axis drag/double-click reset, 2-finger touch pinch/pan, Shift+Drag range select, keyboard shortcuts, `AbortController` teardown), `createChart()` public API (`ApexChartHandle`), graphite-black terminal UI verified on desktop (1440x900) and mobile (390x844) screenshots.
+- **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 25/25 PASS, `build` PASS (17.89 kB gzipped JS).
+
 ## Remaining Batches
-- **Batch 3:** Native Canvas 2D renderer (candlesticks + line), DPR scaling, axes, crosshair, pan/zoom/touch, `createChart()` public API, graphite-black terminal UI + multi-viewport screenshot verification.
 - **Batch 4:** Real-time market infrastructure, reconnect/backoff/backfill/stale detection, deterministic labelled synthetic stream & fault simulator, Twelve Data adapter scaffold.
 - **Batch 5:** Data Integrity Lens (visual bands, event timeline, simulation lab) & Intelligent Range Inspector (interactive selection, JSON copy/export for AI agents).
 - **Batch 6:** DX examples (vanilla JS, TS, embeddable, multi-instance), developer playground, API reference, JSON schema doc, Flutter portability guide, `destroy()` leak audit.

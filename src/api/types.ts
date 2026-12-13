@@ -8,8 +8,10 @@ import type {
   HistoryLoadOptions,
   HistoryLoadReceipt,
   MarketUpdateEvent,
+  PriceScaleMode,
   RangeAnalysisResult,
   SeriesDescriptor,
+  SeriesRenderMode,
   TimeRange,
   Timeframe,
   UpdateReceipt,
@@ -55,8 +57,18 @@ export interface ApexChartHandle {
   setHistory(candles: readonly Candle[], options?: HistoryLoadOptions): HistoryLoadReceipt;
   pushUpdate(event: MarketUpdateEvent): UpdateReceipt;
   setTimeframe(timeframe: Timeframe): void;
+  setRenderMode(mode: SeriesRenderMode): void;
+  setPriceScaleMode(mode: PriceScaleMode): void;
+  setAutoScalePrice(enabled: boolean): void;
   setVisibleRange(range: TimeRange): void;
   getVisibleRange(): VisibleRange | null;
+  jumpToLive(): void;
+  isAtLiveEdge(): boolean;
+  setIntegrityLensVisible(visible: boolean): void;
+  setRangeSelectionMode(enabled: boolean): void;
+  setSelectedRange(range: TimeRange | null): RangeAnalysisResult | null;
+  getSelectedRange(): TimeRange | null;
+  setEmptyStateMessage(message: string | null): void;
   resize(width?: number, height?: number): void;
   subscribe<K extends ChartEventType>(event: K, listener: ChartEventListener<K>): Unsubscribe;
   getRangeAnalysis(range: TimeRange): RangeAnalysisResult;

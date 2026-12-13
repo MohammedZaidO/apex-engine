@@ -1,43 +1,476 @@
 import './styles.css';
-import {
-  DEFAULT_CHART_OPTIONS,
-  RANGE_ANALYSIS_SCHEMA_VERSION,
-  TIMEFRAME_MS,
+import { createChart } from '../api/index.ts';
+import type {
+  ApexChartHandle,
+  Candle,
+  DataQualityReport,
+  FeedConnectionState,
+  PriceScaleMode,
+  RangeAnalysisResult,
+  SeriesRenderMode,
+  Timeframe,
 } from '../api/index.ts';
+import { SYNTHETIC_INSTRUMENTS, SyntheticMarketFeed } from '../feeds/index.ts';
+import type { SyntheticInstrument } from '../feeds/index.ts';
 
-function mountFoundationShell(root: HTMLElement): void {
-  const defaultIntervalSec = TIMEFRAME_MS[DEFAULT_CHART_OPTIONS.timeframe] / 1_000;
+const TIMEFRAMES: readonly Timeframe[] = ['1s', '1m', '5m', '15m', '1h'];
 
+function formatUtcTime(ms: number | null): string {
+  if (ms === null) return '—';
+  return new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+}
+
+function fmtNum(val: number | null, digits = 2, suffix = ''): string {
+  if (val === null || !Number.isFinite(val)) return '—';
+  return `${val.toFixed(digits)}${suffix}`;
+}
+
+function mountTerminal(root: HTMLElement): void {
   root.innerHTML = `
     <div class="apex-shell">
       <header class="apex-topbar">
-        <div class="apex-brand">
-          <span class="apex-brand-dot" aria-hidden="true"></span>
-          <span>APEX ENGINE</span>
+        <div class="apex-topbar-group">
+          <div class="apex-brand">
+            <span class="apex-brand-dot" aria-hidden="true"></span>
+            <span>APEX</span>
+          </div>
+          <select id="apex-symbol" class="apex-select" aria-label="Select instrument"></select>
+          <div class="apex-price-readout">
+            <span id="apex-live-price" class="apex-price-value">—</span>
+            <span id="apex-live-delta" class="apex-price-delta">—</span>
+          </div>
+          <span class="apex-sim-badge" title="Deterministic simulated stream until official live feed credentials are connected">
+            SIMULATED STREAM
+          </span>
         </div>
-        <div class="apex-meta">
-          BATCH 1 FOUNDATION &middot; DEFAULT TF ${DEFAULT_CHART_OPTIONS.timeframe} (${defaultIntervalSec}s) &middot; SCHEMA v${RANGE_ANALYSIS_SCHEMA_VERSION}
+
+        <div class="apex-topbar-group">
+          <div id="apex-tf-group" class="apex-segmented" role="group" aria-label="Timeframe"></div>
+          <div id="apex-mode-group" class="apex-segmented" role="group" aria-label="Chart type">
+            <button type="button" class="apex-btn is-active" data-mode="candlestick">Candles</button>
+            <button type="button" class="apex-btn" data-mode="line">Line</button>
+          </div>
+          <div id="apex-scale-group" class="apex-segmented" role="group" aria-label="Price scale">
+            <button type="button" class="apex-btn is-active" data-scale="linear">Lin</button>
+            <button type="button" class="apex-btn" data-scale="logarithmic">Log</button>
+            <button type="button" class="apex-btn" data-scale="percentage">%</button>
+          </div>
+        </div>
+
+        <div class="apex-topbar-group">
+          <button type="button" id="apex-toggle-lens" class="apex-btn apex-btn-outline is-active" title="Toggle Data Integrity Lens (I)">
+            Integrity Lens
+          </button>
+          <button type="button" id="apex-toggle-range" class="apex-btn apex-btn-outline" title="Toggle Intelligent Range Inspector (R or Shift+Drag)">
+            Range Inspector
+          </button>
+          <button type="button" id="apex-auto-scale" class="apex-btn apex-btn-outline" title="Reset Auto Price Scale">
+            Auto
+          </button>
         </div>
       </header>
-      <main class="apex-stage">
-        <section class="apex-placeholder" aria-label="Engine foundation status">
-          <h1>Market intelligence. Engineered from the ground up.</h1>
-          <p>
-            Batch 1 foundation initialized: strict portable TypeScript core contracts,
-            zero runtime dependencies, and terminal design tokens ready for Batch 2
-            core math and Canvas 2D renderer implementation.
-          </p>
-        </section>
-      </main>
+
+      <div class="apex-workspace">
+        <main class="apex-chart-stage">
+          <div id="apex-ohlc-strip" class="apex-ohlc-strip" aria-live="off">
+            <span>O<strong id="ohlc-o">—</strong></span>
+            <span>H<strong id="ohlc-h">—</strong></span>
+            <span>L<strong id="ohlc-l">—</strong></span>
+            <span>C<strong id="ohlc-c">—</strong></span>
+            <span>V<strong id="ohlc-v">—</strong></span>
+          </div>
+          <div id="apex-chart-mount" class="apex-chart-mount"></div>
+          <button type="button" id="apex-return-live" class="apex-return-live" hidden>
+            Return to Live &rarr;
+          </button>
+        </main>
+
+        <aside id="apex-inspector" class="apex-inspector" aria-label="Contextual analytical inspector" hidden>
+          <div class="apex-inspector-tabs">
+            <div class="apex-segmented">
+              <button type="button" id="tab-range" class="apex-btn is-active">Range</button>
+              <button type="button" id="tab-integrity" class="apex-btn">Integrity</button>
+            </div>
+            <button type="button" id="apex-close-inspector" class="apex-btn" aria-label="Close inspector">&times;</button>
+          </div>
+          <div id="apex-inspector-body" class="apex-inspector-body"></div>
+        </aside>
+      </div>
+
       <footer class="apex-statusbar">
-        <span>FEED: UNBOUND (BATCH 3)</span>
-        <span>CORE: ZERO-DOM ES2022</span>
+        <div class="apex-status-group">
+          <span><span id="status-dot" class="apex-status-dot"></span><span id="status-conn">DISCONNECTED</span></span>
+          <span id="status-coverage">COV: —</span>
+          <span id="status-anomalies">DUP 0 · OOO 0 · CORR 0</span>
+        </div>
+        <span class="apex-shortcuts-hint">Drag: Pan &middot; Wheel: Zoom &middot; Shift+Drag: Range &middot; End: Live</span>
       </footer>
     </div>
   `;
+
+  const symbolSelect = root.querySelector<HTMLSelectElement>('#apex-symbol')!;
+  const livePriceEl = root.querySelector<HTMLElement>('#apex-live-price')!;
+  const liveDeltaEl = root.querySelector<HTMLElement>('#apex-live-delta')!;
+  const tfGroup = root.querySelector<HTMLElement>('#apex-tf-group')!;
+  const modeGroup = root.querySelector<HTMLElement>('#apex-mode-group')!;
+  const scaleGroup = root.querySelector<HTMLElement>('#apex-scale-group')!;
+  const lensBtn = root.querySelector<HTMLButtonElement>('#apex-toggle-lens')!;
+  const rangeBtn = root.querySelector<HTMLButtonElement>('#apex-toggle-range')!;
+  const autoScaleBtn = root.querySelector<HTMLButtonElement>('#apex-auto-scale')!;
+  const chartMount = root.querySelector<HTMLElement>('#apex-chart-mount')!;
+  const returnLiveBtn = root.querySelector<HTMLButtonElement>('#apex-return-live')!;
+  const inspectorEl = root.querySelector<HTMLElement>('#apex-inspector')!;
+  const inspectorBody = root.querySelector<HTMLElement>('#apex-inspector-body')!;
+  const tabRangeBtn = root.querySelector<HTMLButtonElement>('#tab-range')!;
+  const tabIntegrityBtn = root.querySelector<HTMLButtonElement>('#tab-integrity')!;
+  const closeInspectorBtn = root.querySelector<HTMLButtonElement>('#apex-close-inspector')!;
+
+  const ohlcO = root.querySelector<HTMLElement>('#ohlc-o')!;
+  const ohlcH = root.querySelector<HTMLElement>('#ohlc-h')!;
+  const ohlcL = root.querySelector<HTMLElement>('#ohlc-l')!;
+  const ohlcC = root.querySelector<HTMLElement>('#ohlc-c')!;
+  const ohlcV = root.querySelector<HTMLElement>('#ohlc-v')!;
+
+  const statusDot = root.querySelector<HTMLElement>('#status-dot')!;
+  const statusConn = root.querySelector<HTMLElement>('#status-conn')!;
+  const statusCoverage = root.querySelector<HTMLElement>('#status-coverage')!;
+  const statusAnomalies = root.querySelector<HTMLElement>('#status-anomalies')!;
+
+  let activeInstrument: SyntheticInstrument = SYNTHETIC_INSTRUMENTS[0]!;
+  let activeTimeframe: Timeframe = '1m';
+  let lensEnabled = true;
+  let rangeModeEnabled = false;
+  let activeTab: 'range' | 'integrity' = 'range';
+  let latestAnalysis: RangeAnalysisResult | null = null;
+  let firstBarOpen = activeInstrument.basePrice;
+  let feed: SyntheticMarketFeed | null = null;
+  let stopFeed: (() => void) | null = null;
+
+  for (const inst of SYNTHETIC_INSTRUMENTS) {
+    const opt = document.createElement('option');
+    opt.value = inst.descriptor.id;
+    opt.textContent = `${inst.descriptor.symbol} (${inst.descriptor.assetClass ?? 'sim'})`;
+    symbolSelect.appendChild(opt);
+  }
+
+  for (const tf of TIMEFRAMES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `apex-btn${tf === activeTimeframe ? ' is-active' : ''}`;
+    btn.dataset['tf'] = tf;
+    btn.textContent = tf;
+    tfGroup.appendChild(btn);
+  }
+
+  const chart: ApexChartHandle = createChart(chartMount, {
+    timeframe: activeTimeframe,
+    renderMode: 'candlestick',
+  });
+
+  function updateOhlcStrip(candle: Candle | null): void {
+    const p = activeInstrument.descriptor.pricePrecision ?? 2;
+    if (!candle) {
+      ohlcO.textContent = '—';
+      ohlcH.textContent = '—';
+      ohlcL.textContent = '—';
+      ohlcC.textContent = '—';
+      ohlcV.textContent = '—';
+      return;
+    }
+    ohlcO.textContent = candle.open.toFixed(p);
+    ohlcH.textContent = candle.high.toFixed(p);
+    ohlcL.textContent = candle.low.toFixed(p);
+    ohlcC.textContent = candle.close.toFixed(p);
+    ohlcV.textContent = candle.volume !== undefined ? Math.round(candle.volume).toLocaleString() : '—';
+  }
+
+  function updateLivePrice(price: number): void {
+    const p = activeInstrument.descriptor.pricePrecision ?? 2;
+    livePriceEl.textContent = price.toFixed(p);
+    const delta = price - firstBarOpen;
+    const pct = firstBarOpen !== 0 ? (delta / Math.abs(firstBarOpen)) * 100 : 0;
+    const sign = delta >= 0 ? '+' : '';
+    liveDeltaEl.textContent = `${sign}${delta.toFixed(p)} (${sign}${pct.toFixed(2)}%)`;
+    liveDeltaEl.className = `apex-price-delta ${delta >= 0 ? 'is-up' : 'is-down'}`;
+  }
+
+  function updateStatusBar(report: DataQualityReport): void {
+    const state: FeedConnectionState = report.connectionState;
+    statusDot.className = `apex-status-dot is-${state}`;
+    statusConn.textContent = state.toUpperCase();
+    statusCoverage.textContent =
+      report.summary.coverageRatio !== null
+        ? `COV: ${(report.summary.coverageRatio * 100).toFixed(1)}%`
+        : 'COV: UNKNOWN';
+    statusAnomalies.textContent = `DUP ${report.summary.duplicateCount} · OOO ${report.summary.outOfOrderCount} · CORR ${report.summary.correctionCount}`;
+  }
+
+  function renderInspector(): void {
+    if (inspectorEl.hidden) return;
+    tabRangeBtn.classList.toggle('is-active', activeTab === 'range');
+    tabIntegrityBtn.classList.toggle('is-active', activeTab === 'integrity');
+
+    if (activeTab === 'range') {
+      if (!latestAnalysis) {
+        inspectorBody.innerHTML = `
+          <h2 class="apex-section-title">Intelligent Range Inspector</h2>
+          <p class="apex-muted-note">
+            Hold <strong>Shift + Drag</strong> on the chart (or enable Range Inspector mode) to select any time interval and compute deterministic return, max drawdown, realized volatility, and coverage.
+          </p>
+        `;
+        return;
+      }
+      const m = latestAnalysis.metrics;
+      const p = activeInstrument.descriptor.pricePrecision ?? 2;
+      const retClass = m.returnPct !== null ? (m.returnPct >= 0 ? 'is-up' : 'is-down') : '';
+      const warningsHtml =
+        latestAnalysis.qualityWarnings.length > 0
+          ? latestAnalysis.qualityWarnings.map((w) => `<span class="apex-warning-pill">${w}</span>`).join('')
+          : '<span class="apex-muted-note">No data-quality warnings in selected window.</span>';
+
+      inspectorBody.innerHTML = `
+        <h2 class="apex-section-title">${latestAnalysis.symbol} · ${latestAnalysis.timeframe} (v${latestAnalysis.schemaVersion})</h2>
+        <div class="apex-kv-grid">
+          <span class="apex-kv-label">Return</span>
+          <span class="apex-kv-val ${retClass}">${fmtNum(m.returnPct, 2, '%')}</span>
+          <span class="apex-kv-label">Max Drawdown</span>
+          <span class="apex-kv-val is-down">${fmtNum(m.maxDrawdownPct, 2, '%')}</span>
+          <span class="apex-kv-label">Realized Vol / Bar</span>
+          <span class="apex-kv-val">${fmtNum(m.realizedVolatilityPct, 3, '%')}</span>
+          <span class="apex-kv-label">High / Low</span>
+          <span class="apex-kv-val">${fmtNum(m.highPrice, p)} / ${fmtNum(m.lowPrice, p)}</span>
+          <span class="apex-kv-label">Observations</span>
+          <span class="apex-kv-val">${m.observationCount}${m.expectedObservationCount !== null ? ` / ${m.expectedObservationCount}` : ''}</span>
+          <span class="apex-kv-label">Coverage</span>
+          <span class="apex-kv-val">${m.coverageRatio !== null ? `${(m.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
+          <span class="apex-kv-label">Total Volume</span>
+          <span class="apex-kv-val">${m.totalVolume !== null ? Math.round(m.totalVolume).toLocaleString() : '—'}</span>
+        </div>
+        <p class="apex-muted-note">
+          Window: ${formatUtcTime(latestAnalysis.effectiveRange?.fromMs ?? null)} &rarr; ${formatUtcTime(latestAnalysis.effectiveRange?.toMs ?? null)}
+        </p>
+        <div>${warningsHtml}</div>
+        <div class="apex-actions-row">
+          <button type="button" id="apex-copy-json" class="apex-btn apex-btn-outline">Copy AI-Agent JSON</button>
+          <button type="button" id="apex-clear-range" class="apex-btn">Clear</button>
+        </div>
+      `;
+
+      inspectorBody.querySelector('#apex-copy-json')?.addEventListener('click', () => {
+        const payload = JSON.stringify(latestAnalysis, null, 2);
+        void navigator.clipboard?.writeText(payload);
+        const copyBtn = inspectorBody.querySelector<HTMLButtonElement>('#apex-copy-json');
+        if (copyBtn) {
+          copyBtn.textContent = 'Copied JSON';
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy AI-Agent JSON';
+          }, 1500);
+        }
+      });
+      inspectorBody.querySelector('#apex-clear-range')?.addEventListener('click', () => {
+        chart.setSelectedRange(null);
+      });
+    } else {
+      const report = chart.getDataQuality();
+      const s = report.summary;
+      const gapsHtml =
+        report.gaps.length > 0
+          ? report.gaps
+              .map(
+                (g) => `
+              <li class="apex-event-item">
+                <div class="apex-event-meta">
+                  <span>${g.classification.toUpperCase()}</span>
+                  <span>${g.missingBarCount} bars</span>
+                </div>
+                <div>${formatUtcTime(g.range.fromMs)}</div>
+              </li>`,
+              )
+              .join('')
+          : '<li class="apex-muted-note">No bar gaps detected in current series.</li>';
+
+      inspectorBody.innerHTML = `
+        <h2 class="apex-section-title">Data Integrity Lens</h2>
+        <div class="apex-kv-grid">
+          <span class="apex-kv-label">Feed State</span>
+          <span class="apex-kv-val">${report.connectionState.toUpperCase()}</span>
+          <span class="apex-kv-label">Observed Bars</span>
+          <span class="apex-kv-val">${s.observedBarCount}</span>
+          <span class="apex-kv-label">Coverage</span>
+          <span class="apex-kv-val">${s.coverageRatio !== null ? `${(s.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
+          <span class="apex-kv-label">Confirmed Missing</span>
+          <span class="apex-kv-val ${s.confirmedMissingBarCount > 0 ? 'is-warn' : ''}">${s.confirmedMissingBarCount}</span>
+          <span class="apex-kv-label">Unknown Coverage</span>
+          <span class="apex-kv-val">${s.unknownCoverageBarCount}</span>
+          <span class="apex-kv-label">Duplicates / OOO / Corr</span>
+          <span class="apex-kv-val">${s.duplicateCount} / ${s.outOfOrderCount} / ${s.correctionCount}</span>
+        </div>
+        <h3 class="apex-section-title" style="margin-top:12px;">Detected Gaps</h3>
+        <ul class="apex-event-list">${gapsHtml}</ul>
+      `;
+    }
+  }
+
+  function loadInstrumentAndStream(): void {
+    if (stopFeed) {
+      stopFeed();
+      stopFeed = null;
+    }
+    chart.setSeries(activeInstrument.descriptor);
+    chart.setTimeframe(activeTimeframe);
+
+    feed = new SyntheticMarketFeed(activeInstrument, activeTimeframe, 1_000);
+    const history = feed.fetchHistory(240, true);
+    if (history.length > 0) {
+      firstBarOpen = history[0]!.open;
+      const last = history[history.length - 1]!;
+      updateLivePrice(last.close);
+      updateOhlcStrip(last);
+    }
+    chart.setHistory(history, { mode: 'replace', timeframe: activeTimeframe });
+
+    stopFeed = feed.start({
+      onUpdate(event) {
+        chart.pushUpdate(event);
+        if (event.kind === 'tick') {
+          updateLivePrice(event.price);
+        }
+        updateStatusBar(chart.getDataQuality());
+      },
+      onConnectionStateChange(state) {
+        chart.setConnectionState(state);
+        updateStatusBar(chart.getDataQuality());
+      },
+    });
+
+    updateStatusBar(chart.getDataQuality());
+    renderInspector();
+  }
+
+  chart.subscribe('crosshairMove', (payload) => {
+    if (payload.candle) {
+      updateOhlcStrip(payload.candle);
+    }
+  });
+
+  chart.subscribe('visibleRangeChange', () => {
+    returnLiveBtn.hidden = chart.isAtLiveEdge();
+  });
+
+  chart.subscribe('rangeSelected', (analysis) => {
+    latestAnalysis = analysis;
+    if (analysis) {
+      activeTab = 'range';
+      inspectorEl.hidden = false;
+      chart.resize();
+    }
+    renderInspector();
+  });
+
+  symbolSelect.addEventListener('change', () => {
+    const found = SYNTHETIC_INSTRUMENTS.find((i) => i.descriptor.id === symbolSelect.value);
+    if (found) {
+      activeInstrument = found;
+      latestAnalysis = null;
+      loadInstrumentAndStream();
+    }
+  });
+
+  tfGroup.addEventListener('click', (ev) => {
+    const target = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-tf]');
+    if (!target || !target.dataset['tf']) return;
+    activeTimeframe = target.dataset['tf'] as Timeframe;
+    for (const btn of Array.from(tfGroup.querySelectorAll('button'))) {
+      btn.classList.toggle('is-active', btn === target);
+    }
+    latestAnalysis = null;
+    loadInstrumentAndStream();
+  });
+
+  modeGroup.addEventListener('click', (ev) => {
+    const target = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-mode]');
+    if (!target || !target.dataset['mode']) return;
+    chart.setRenderMode(target.dataset['mode'] as SeriesRenderMode);
+    for (const btn of Array.from(modeGroup.querySelectorAll('button'))) {
+      btn.classList.toggle('is-active', btn === target);
+    }
+  });
+
+  scaleGroup.addEventListener('click', (ev) => {
+    const target = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-scale]');
+    if (!target || !target.dataset['scale']) return;
+    chart.setPriceScaleMode(target.dataset['scale'] as PriceScaleMode);
+    for (const btn of Array.from(scaleGroup.querySelectorAll('button'))) {
+      btn.classList.toggle('is-active', btn === target);
+    }
+  });
+
+  lensBtn.addEventListener('click', () => {
+    lensEnabled = !lensEnabled;
+    lensBtn.classList.toggle('is-active', lensEnabled);
+    chart.setIntegrityLensVisible(lensEnabled);
+    if (lensEnabled) {
+      activeTab = 'integrity';
+      inspectorEl.hidden = false;
+      chart.resize();
+      renderInspector();
+    }
+  });
+
+  rangeBtn.addEventListener('click', () => {
+    rangeModeEnabled = !rangeModeEnabled;
+    rangeBtn.classList.toggle('is-active', rangeModeEnabled);
+    chart.setRangeSelectionMode(rangeModeEnabled);
+    if (rangeModeEnabled) {
+      activeTab = 'range';
+      inspectorEl.hidden = false;
+      chart.resize();
+      renderInspector();
+    }
+  });
+
+  autoScaleBtn.addEventListener('click', () => {
+    chart.setAutoScalePrice(true);
+  });
+
+  returnLiveBtn.addEventListener('click', () => {
+    chart.jumpToLive();
+    returnLiveBtn.hidden = true;
+  });
+
+  tabRangeBtn.addEventListener('click', () => {
+    activeTab = 'range';
+    renderInspector();
+  });
+
+  tabIntegrityBtn.addEventListener('click', () => {
+    activeTab = 'integrity';
+    renderInspector();
+  });
+
+  closeInspectorBtn.addEventListener('click', () => {
+    inspectorEl.hidden = true;
+    chart.resize();
+  });
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
+    if (ev.key === 'i' || ev.key === 'I') {
+      lensBtn.click();
+    } else if (ev.key === 'r' || ev.key === 'R') {
+      rangeBtn.click();
+    }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (stopFeed) stopFeed();
+    chart.destroy();
+  });
+
+  loadInstrumentAndStream();
 }
 
 const rootElement = document.getElementById('apex-root');
 if (rootElement) {
-  mountFoundationShell(rootElement);
+  mountTerminal(rootElement);
 }

@@ -1,3 +1,4 @@
+export { createChart } from './create-chart.ts';
 export type {
   ApexChartHandle,
   ChartEventListener,
