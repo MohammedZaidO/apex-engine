@@ -6,8 +6,25 @@ import {
   renderAgentContextStudio,
   renderBase100ComparisonSvg,
   renderHelpModalContent,
-  renderMicroscopeCard,
 } from './context-studio.ts';
+import {
+  ANNOTATED_CANDLE_SVG,
+  createOnboardingTour,
+  renderWelcomeModalHtml,
+} from './onboarding-tour.ts';
+import type { UserPersona } from './onboarding-tour.ts';
+import {
+  renderDataQualityStory,
+  renderRangeStorytelling,
+  renderUnderstandCandleCard,
+} from './storytelling.ts';
+import {
+  buildLocalCatalog,
+  getRecentSymbols,
+  recordRecentSymbol,
+  renderMarketDiscoveryModalHtml,
+} from './market-discovery.ts';
+import type { AssetCategory, MarketCatalogItem } from './market-discovery.ts';
 import type {
   ApexChartHandle,
   Candle,
@@ -57,7 +74,11 @@ function mountTerminal(root: HTMLElement): void {
             <span class="apex-brand-dot" aria-hidden="true"></span>
             <span>APEX</span>
           </div>
-          <select id="apex-symbol" class="apex-select" aria-label="Select instrument"></select>
+          <button type="button" id="apex-market-trigger" class="apex-instrument-btn" aria-label="Search market instrument" title="Search & switch market instrument">
+            <span id="apex-instrument-label">BTC/USD</span>
+            <span style="font-size:10px;opacity:0.7;">&#9662;</span>
+          </button>
+          <select id="apex-symbol" class="apex-select" aria-label="Select instrument" hidden></select>
           <div class="apex-price-readout">
             <span id="apex-live-price" class="apex-price-value">—</span>
             <span id="apex-live-delta" class="apex-price-delta">—</span>
@@ -65,7 +86,7 @@ function mountTerminal(root: HTMLElement): void {
           <span id="apex-mode-badge" class="apex-sim-badge" title="Explicit feed mode indicator">
             SIMULATED STREAM
           </span>
-          <button type="button" id="apex-feed-mode-btn" class="apex-btn apex-btn-outline" title="Explicitly switch between local Twelve Data live gateway and simulated stream">
+          <button type="button" id="apex-feed-mode-btn" class="apex-btn apex-btn-outline apex-pro-only" title="Explicitly switch between local Twelve Data live gateway and simulated stream">
             Connect Live
           </button>
         </div>
@@ -76,7 +97,7 @@ function mountTerminal(root: HTMLElement): void {
             <button type="button" class="apex-btn is-active" data-mode="candlestick">Candles</button>
             <button type="button" class="apex-btn" data-mode="line">Line</button>
           </div>
-          <div id="apex-scale-group" class="apex-segmented" role="group" aria-label="Price scale">
+          <div id="apex-scale-group" class="apex-segmented apex-pro-only" role="group" aria-label="Price scale">
             <button type="button" class="apex-btn is-active" data-scale="linear">Lin</button>
             <button type="button" class="apex-btn" data-scale="logarithmic">Log</button>
             <button type="button" class="apex-btn" data-scale="percentage">%</button>
@@ -84,36 +105,46 @@ function mountTerminal(root: HTMLElement): void {
         </div>
 
         <div class="apex-topbar-group">
-          <div id="apex-exp-group" class="apex-segmented" role="group" aria-label="Workspace mode">
+          <div id="apex-persona-toggle" class="apex-segmented" role="group" aria-label="Interface complexity">
+            <button type="button" id="exp-simple" class="apex-btn">Simple</button>
+            <button type="button" id="exp-pro" class="apex-btn is-active">Pro</button>
+          </div>
+          <div id="apex-exp-group" class="apex-segmented apex-pro-only" role="group" aria-label="Workspace mode">
             <button type="button" id="exp-explore" class="apex-btn is-active">Explore</button>
             <button type="button" id="exp-replay" class="apex-btn">Replay</button>
             <button type="button" id="apex-open-playground" class="apex-btn">API Lab</button>
           </div>
-          <button type="button" id="apex-toggle-lens" class="apex-btn apex-btn-outline is-active" title="Toggle Data Integrity Lens & Market Event Microscope (I)">
-            Integrity
+          <button type="button" id="apex-toggle-lens" class="apex-btn apex-btn-outline is-active" title="Inspect Data Quality & Understand This Candle (I)">
+            Data Quality
           </button>
-          <button type="button" id="apex-toggle-range" class="apex-btn apex-btn-outline" title="Toggle Intelligent Range Inspector (R or Shift+Drag)">
-            Range
+          <button type="button" id="apex-toggle-range" class="apex-btn apex-btn-outline" title="Analyze or Compare a Time Period (R or Shift+Drag)">
+            Analyze
           </button>
-          <button type="button" id="apex-auto-scale" class="apex-btn apex-btn-outline" title="Reset Auto Price Scale">
-            Auto
+          <button type="button" id="apex-auto-scale" class="apex-btn apex-btn-outline" title="Reset Chart View">
+            Reset
           </button>
-          <button type="button" id="apex-help-btn" class="apex-btn apex-btn-outline" title="Quick Guide & Keyboard Shortcuts (?)" aria-label="Help">
+          <button type="button" id="apex-theme-btn" class="apex-btn apex-btn-outline" title="Switch Light / Dark theme" aria-label="Switch theme">
+            Light
+          </button>
+          <button type="button" id="apex-help-btn" class="apex-btn apex-btn-outline" title="Welcome, Guided Tour & Shortcuts (?)" aria-label="Help">
             ?
           </button>
         </div>
       </header>
 
-      <div id="apex-onboarding-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;background:#101720;border-bottom:1px solid #1f2a38;font-size:11px;color:#9fb0c4;" hidden>
-        <span><strong style="color:#2dd4bf;">APEX Engine</strong> · Drag to pan · Scroll to zoom · Click any candle for <strong>Provenance Microscope</strong> · <strong>Shift+Drag</strong> for Range Analytics · Press <strong>?</strong> for shortcuts</span>
+      <div id="apex-onboarding-bar" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;padding:4px 10px;background:var(--apex-bg-elevated);border-bottom:1px solid var(--apex-border);font-size:11.5px;color:var(--apex-text-secondary);" hidden>
+        <span><strong style="color:var(--apex-accent-teal);">APEX</strong> · Drag to move · Scroll to zoom · Click any candle to understand it · <strong>Shift+Drag</strong> to analyze a period</span>
         <span style="display:inline-flex;gap:6px;flex-shrink:0;">
-          <button type="button" id="apex-onboard-guide" class="apex-btn apex-btn-outline">Judge Guide</button>
+          <button type="button" id="apex-onboard-tour" class="apex-btn apex-btn-outline">Take 1-Min Tour</button>
+          <button type="button" id="apex-onboard-guide" class="apex-btn">Welcome</button>
           <button type="button" id="apex-onboard-reset" class="apex-btn">Reset View</button>
           <button type="button" id="apex-onboard-dismiss" class="apex-btn">Dismiss</button>
         </span>
       </div>
 
-      <div id="apex-help-popover" style="position:fixed;top:48px;right:12px;width:min(360px,calc(100vw - 24px));z-index:60;background:#12161c;border:1px solid #2dd4bf;border-radius:6px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,0.6);" hidden></div>
+      <div id="apex-welcome-modal" class="apex-modal-backdrop" hidden></div>
+      <div id="apex-market-modal" class="apex-modal-backdrop" hidden></div>
+      <div id="apex-help-popover" style="position:fixed;top:48px;right:12px;width:min(360px,calc(100vw - 24px));z-index:60;background:var(--apex-bg-surface);border:1px solid var(--apex-accent-teal);border-radius:8px;padding:12px;box-shadow:var(--apex-shadow);" hidden></div>
 
       <div id="apex-playground-host" style="position:fixed;inset:0;z-index:50;" hidden></div>
 
@@ -397,31 +428,29 @@ function mountTerminal(root: HTMLElement): void {
         })()
       : '';
 
+    const storyHtml = renderRangeStorytelling(latestAnalysis, p);
     inspectorBody.innerHTML = `
-      <h2 class="apex-section-title">${escapeHtml(latestAnalysis.symbol)} · ${latestAnalysis.timeframe} (v${latestAnalysis.schemaVersion})</h2>
-      <div class="apex-kv-grid">
-        <span class="apex-kv-label">Return</span>
-        <span class="apex-kv-val ${retClass}">${fmtNum(m.returnPct, 2, '%')} (${fmtNum(m.returnAbsolute, p)})</span>
-        <span class="apex-kv-label">Max Drawdown</span>
-        <span class="apex-kv-val is-down">${fmtNum(m.maxDrawdownPct, 2, '%')}</span>
-        <span class="apex-kv-label">DD Peak</span>
-        <span class="apex-kv-val">${formatUtcTime(m.maxDrawdownPeakMs).slice(11, 19)}</span>
-        <span class="apex-kv-label">DD Trough</span>
-        <span class="apex-kv-val">${formatUtcTime(m.maxDrawdownTroughMs).slice(11, 19)}</span>
-        <span class="apex-kv-label">Realized Vol / Bar</span>
-        <span class="apex-kv-val">${fmtNum(m.realizedVolatilityPct, 3, '%')}</span>
-        <span class="apex-kv-label">High / Low</span>
-        <span class="apex-kv-val">${fmtNum(m.highPrice, p)} / ${fmtNum(m.lowPrice, p)}</span>
-        <span class="apex-kv-label">Observations</span>
-        <span class="apex-kv-val">${m.observationCount}${m.expectedObservationCount !== null ? ` / ${m.expectedObservationCount}` : ''}</span>
-        <span class="apex-kv-label">Coverage</span>
-        <span class="apex-kv-val">${m.coverageRatio !== null ? `${(m.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
-        <span class="apex-kv-label">Total Volume</span>
-        <span class="apex-kv-val">${m.totalVolume !== null ? Math.round(m.totalVolume).toLocaleString() : '—'}</span>
-      </div>
+      <h2 class="apex-section-title">${escapeHtml(latestAnalysis.symbol)} · ${latestAnalysis.timeframe} Period Analysis</h2>
+      ${storyHtml}
+      <details style="margin:6px 0 8px;font-size:11px;color:var(--apex-text-secondary);">
+        <summary style="cursor:pointer;font-weight:600;color:var(--apex-text-primary);">Detailed numeric metrics (v${latestAnalysis.schemaVersion})</summary>
+        <div class="apex-kv-grid" style="margin-top:6px;">
+          <span class="apex-kv-label">Return</span>
+          <span class="apex-kv-val ${retClass}">${fmtNum(m.returnPct, 2, '%')} (${fmtNum(m.returnAbsolute, p)})</span>
+          <span class="apex-kv-label">Max Drawdown</span>
+          <span class="apex-kv-val is-down">${fmtNum(m.maxDrawdownPct, 2, '%')}</span>
+          <span class="apex-kv-label">DD Peak / Trough</span>
+          <span class="apex-kv-val">${formatUtcTime(m.maxDrawdownPeakMs).slice(11, 19)} &rarr; ${formatUtcTime(m.maxDrawdownTroughMs).slice(11, 19)}</span>
+          <span class="apex-kv-label">High / Low</span>
+          <span class="apex-kv-val">${fmtNum(m.highPrice, p)} / ${fmtNum(m.lowPrice, p)}</span>
+          <span class="apex-kv-label">Observations</span>
+          <span class="apex-kv-val">${m.observationCount}${m.expectedObservationCount !== null ? ` / ${m.expectedObservationCount}` : ''}</span>
+          <span class="apex-kv-label">Total Volume</span>
+          <span class="apex-kv-val">${m.totalVolume !== null ? Math.round(m.totalVolume).toLocaleString() : '—'}</span>
+        </div>
+      </details>
       <p class="apex-muted-note">
-        ${formatUtcTime(latestAnalysis.effectiveRange?.fromMs ?? null)} &rarr; ${formatUtcTime(latestAnalysis.effectiveRange?.toMs ?? null)}<br/>
-        Methodology: sample stddev of log returns (unannualized), peak-to-trough drawdown. Descriptive only — no forecasts.
+        ${formatUtcTime(latestAnalysis.effectiveRange?.fromMs ?? null)} &rarr; ${formatUtcTime(latestAnalysis.effectiveRange?.toMs ?? null)} · Descriptive only — no forecasts or financial advice.
       </p>
       <div>${warningsHtml}</div>
       ${comparisonHtml}
@@ -569,25 +598,33 @@ function mountTerminal(root: HTMLElement): void {
             sourceMode: feedMode === 'live' ? 'live_twelve_data' : replayController.getState().active ? 'simulated_replay' : 'simulated_stream',
           })
         : null;
-    const microscopeHtml = renderMicroscopeCard(provRecord, activeInstrument.descriptor.pricePrecision ?? 2);
+    const microscopeHtml = renderUnderstandCandleCard(
+      provRecord,
+      activeInstrument.descriptor.pricePrecision ?? 2,
+    );
+    const qualityStoryHtml = renderDataQualityStory(report);
 
     inspectorBody.innerHTML = `
-      <h2 class="apex-section-title">Data Integrity Lens</h2>
-      <div class="apex-kv-grid">
-        <span class="apex-kv-label">Feed State</span>
-        <span class="apex-kv-val">${report.connectionState.toUpperCase()}</span>
-        <span class="apex-kv-label">Observed Bars</span>
-        <span class="apex-kv-val">${s.observedBarCount}</span>
-        <span class="apex-kv-label">Coverage</span>
-        <span class="apex-kv-val">${s.coverageRatio !== null ? `${(s.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
-        <span class="apex-kv-label">Confirmed Missing</span>
-        <span class="apex-kv-val ${s.confirmedMissingBarCount > 0 ? 'is-warn' : ''}">${s.confirmedMissingBarCount}</span>
-        <span class="apex-kv-label">Unknown Coverage</span>
-        <span class="apex-kv-val">${s.unknownCoverageBarCount}</span>
-        <span class="apex-kv-label">Dup / OOO / Corr</span>
-        <span class="apex-kv-val">${s.duplicateCount} / ${s.outOfOrderCount} / ${s.correctionCount}</span>
-      </div>
+      <h2 class="apex-section-title">Data Quality &amp; Candle Inspector</h2>
+      ${qualityStoryHtml}
       ${microscopeHtml}
+      <details style="margin:6px 0 8px;font-size:11px;color:var(--apex-text-secondary);">
+        <summary style="cursor:pointer;font-weight:600;color:var(--apex-text-primary);">Engineering integrity counters</summary>
+        <div class="apex-kv-grid" style="margin-top:6px;">
+          <span class="apex-kv-label">Feed State</span>
+          <span class="apex-kv-val">${report.connectionState.toUpperCase()}</span>
+          <span class="apex-kv-label">Observed Bars</span>
+          <span class="apex-kv-val">${s.observedBarCount}</span>
+          <span class="apex-kv-label">Coverage</span>
+          <span class="apex-kv-val">${s.coverageRatio !== null ? `${(s.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
+          <span class="apex-kv-label">Confirmed Missing</span>
+          <span class="apex-kv-val ${s.confirmedMissingBarCount > 0 ? 'is-warn' : ''}">${s.confirmedMissingBarCount}</span>
+          <span class="apex-kv-label">Unknown Coverage</span>
+          <span class="apex-kv-val">${s.unknownCoverageBarCount}</span>
+          <span class="apex-kv-label">Dup / OOO / Corr</span>
+          <span class="apex-kv-val">${s.duplicateCount} / ${s.outOfOrderCount} / ${s.correctionCount}</span>
+        </div>
+      </details>
 
       <div class="apex-sim-lab">
         ${
@@ -1112,10 +1149,301 @@ function mountTerminal(root: HTMLElement): void {
   }
   helpBtn.addEventListener('click', toggleHelp);
 
-  // Dismissible first-use onboarding bar (persisted locally, never blocks chart)
+  // Theme switcher (Light / Dark) updating both CSS tokens & Canvas 2D renderer without teardown
+  const themeBtn = root.querySelector<HTMLButtonElement>('#apex-theme-btn')!;
+  const LIGHT_CHART_THEME = {
+    background: '#F8FAFC',
+    gridColor: '#E2E8F0',
+    textPrimary: '#0F172A',
+    textSecondary: '#475569',
+    bullColor: '#059669',
+    bearColor: '#DC2626',
+    accentColor: '#0D9488',
+    warningColor: '#D97706',
+  };
+  const DARK_CHART_THEME = {
+    background: '#0B0E11',
+    gridColor: '#171D26',
+    textPrimary: '#E6EDF3',
+    textSecondary: '#8B949E',
+    bullColor: '#10B981',
+    bearColor: '#EF4444',
+    accentColor: '#2DD4BF',
+    warningColor: '#F59E0B',
+  };
+  let activeTheme: 'dark' | 'light' = 'dark';
+  function applyTheme(next: 'dark' | 'light'): void {
+    activeTheme = next;
+    document.documentElement.dataset['theme'] = next;
+    themeBtn.textContent = next === 'dark' ? 'Light' : 'Dark';
+    chart.setTheme(next === 'light' ? LIGHT_CHART_THEME : DARK_CHART_THEME);
+    try {
+      window.localStorage.setItem('apex_theme', next);
+    } catch {
+      // ignore
+    }
+  }
   try {
+    const savedTheme = window.localStorage.getItem('apex_theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') applyTheme(savedTheme);
+  } catch {
+    // ignore
+  }
+  themeBtn.addEventListener('click', () => applyTheme(activeTheme === 'dark' ? 'light' : 'dark'));
+
+  // Simple vs Pro presentation mode (progressive disclosure using the same underlying SDK)
+  const expSimpleBtn = root.querySelector<HTMLButtonElement>('#exp-simple')!;
+  const expProBtn = root.querySelector<HTMLButtonElement>('#exp-pro')!;
+  function applyExperienceMode(mode: 'simple' | 'pro', switchChartMode = false): void {
+    document.documentElement.dataset['experience'] = mode;
+    expSimpleBtn.classList.toggle('is-active', mode === 'simple');
+    expProBtn.classList.toggle('is-active', mode === 'pro');
+    if (switchChartMode) {
+      const renderMode: SeriesRenderMode = mode === 'simple' ? 'line' : 'candlestick';
+      chart.setRenderMode(renderMode);
+      for (const b of Array.from(modeGroup.querySelectorAll<HTMLButtonElement>('button'))) {
+        b.classList.toggle('is-active', b.dataset['mode'] === renderMode);
+      }
+    }
+    try {
+      window.localStorage.setItem('apex_experience_mode', mode);
+    } catch {
+      // ignore
+    }
+    chart.resize();
+  }
+  expSimpleBtn.addEventListener('click', () => applyExperienceMode('simple', false));
+  expProBtn.addEventListener('click', () => applyExperienceMode('pro', false));
+
+  // Bounded Market Discovery Modal (search + asset categories + recent instruments)
+  const marketTrigger = root.querySelector<HTMLButtonElement>('#apex-market-trigger')!;
+  const instrumentLabelEl = root.querySelector<HTMLElement>('#apex-instrument-label')!;
+  const marketModal = root.querySelector<HTMLElement>('#apex-market-modal')!;
+  let marketQuery = '';
+  let marketCategory: AssetCategory = 'all';
+  let remoteSymbols: MarketCatalogItem[] = [];
+  let marketSearchTimer: number | null = null;
+
+  function updateInstrumentLabel(): void {
+    instrumentLabelEl.textContent = activeInstrument.descriptor.symbol;
+  }
+  updateInstrumentLabel();
+
+  function renderMarketModal(): void {
+    const catalog = buildLocalCatalog(SYNTHETIC_INSTRUMENTS, feedMode === 'live');
+    marketModal.innerHTML = renderMarketDiscoveryModalHtml({
+      query: marketQuery,
+      category: marketCategory,
+      items: catalog,
+      remoteResults: remoteSymbols,
+      recent: getRecentSymbols(),
+    });
+    const searchInput = marketModal.querySelector<HTMLInputElement>('#apex-market-search');
+    if (searchInput) {
+      searchInput.focus();
+      searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+      searchInput.addEventListener('input', () => {
+        marketQuery = searchInput.value;
+        if (marketSearchTimer !== null) window.clearTimeout(marketSearchTimer);
+        if (feedMode === 'live' && marketQuery.trim().length >= 2) {
+          marketSearchTimer = window.setTimeout(async () => {
+            try {
+              const r = await fetch(`/api/symbols?q=${encodeURIComponent(marketQuery.trim())}`);
+              const j = await r.json();
+              if (Array.isArray(j.data)) {
+                remoteSymbols = j.data
+                  .filter((d: { symbol: string }) => !SYNTHETIC_INSTRUMENTS.some((s) => s.descriptor.symbol === d.symbol))
+                  .map((d: { symbol: string; name: string; exchange: string; type: string }) => ({
+                    symbol: d.symbol,
+                    name: d.name,
+                    category: d.type.toLowerCase().includes('crypto') ? 'crypto' : d.type.toLowerCase().includes('forex') ? 'forex' : 'equity',
+                    exchange: d.exchange,
+                    availability: 'Historical / Delayed' as const,
+                    supportedInChart: false,
+                  }));
+                renderMarketModal();
+              }
+            } catch {
+              // ignore network errors
+            }
+          }, 260);
+        } else {
+          remoteSymbols = [];
+          renderMarketModal();
+        }
+      });
+    }
+    marketModal.querySelector('#apex-market-close')?.addEventListener('click', () => {
+      marketModal.hidden = true;
+    });
+    for (const btn of Array.from(marketModal.querySelectorAll<HTMLButtonElement>('button[data-cat]'))) {
+      btn.addEventListener('click', () => {
+        marketCategory = (btn.dataset['cat'] as AssetCategory) ?? 'all';
+        renderMarketModal();
+      });
+    }
+    for (const row of Array.from(marketModal.querySelectorAll<HTMLButtonElement>('button[data-pick-symbol]'))) {
+      row.addEventListener('click', () => {
+        const sym = row.dataset['pickSymbol'] ?? '';
+        const supported = row.dataset['supported'] === '1';
+        if (!supported) {
+          const notice = marketModal.querySelector<HTMLElement>('#apex-market-notice');
+          if (notice) {
+            notice.textContent = `${sym} was found in Twelve Data metadata, but is outside the active real-time demo allowlist (BTC/USD, ETH/USD, EUR/USD, AAPL) to protect API credits.`;
+            notice.hidden = false;
+          }
+          return;
+        }
+        const match = SYNTHETIC_INSTRUMENTS.find((s) => s.descriptor.symbol === sym);
+        if (match) {
+          symbolSelect.value = match.descriptor.id;
+          symbolSelect.dispatchEvent(new Event('change'));
+          updateInstrumentLabel();
+          recordRecentSymbol(sym);
+          marketModal.hidden = true;
+        }
+      });
+    }
+  }
+  marketTrigger.addEventListener('click', () => {
+    marketQuery = '';
+    remoteSymbols = [];
+    marketModal.hidden = false;
+    renderMarketModal();
+  });
+  marketModal.addEventListener('click', (ev) => {
+    if (ev.target === marketModal) marketModal.hidden = true;
+  });
+
+  // Real 8-Step Interactive Spotlight Onboarding Tour
+  const tour = createOnboardingTour([
+    {
+      id: 'axes',
+      targetSelector: '#apex-chart-mount',
+      title: '1. Reading the Market Chart',
+      body: 'Time flows from left to right along the bottom axis. Price moves up and down along the right axis. The highlighted badge on the right shows the latest price.',
+      actionHint: 'Move your cursor across the chart to see exact prices at any moment.',
+    },
+    {
+      id: 'candle',
+      targetSelector: '#apex-mode-group',
+      title: '2. Line vs. Candlestick View',
+      body: 'Line charts show the closing price trend cleanly. Candlesticks pack four prices into one bar: Open, High, Low, and Close.',
+      visualHtml: ANNOTATED_CANDLE_SVG,
+      actionHint: 'Toggle between Line and Candles anytime without losing your place.',
+    },
+    {
+      id: 'navigate',
+      targetSelector: '#apex-tf-group',
+      title: '3. Zoom, Pan & Timeframes',
+      body: 'Drag the chart to scroll through history, scroll your mouse wheel (or pinch on touch) to zoom, and pick a timeframe like 1m, 5m, or 1h.',
+      actionHint: 'Click Reset in the top bar whenever you want to return to the latest prices.',
+    },
+    {
+      id: 'microscope',
+      targetSelector: '#apex-toggle-lens',
+      title: '4. Understand Any Candle',
+      body: 'Click any candle on the chart to open "Understand This Candle" — a visual OHLC diagram showing whether the candle is still forming or finalized, plus where its data came from.',
+      onEnter: () => {
+        const vr = chart.getVisibleRange();
+        if (vr) focusedCandleTs = vr.toMs;
+        activeTab = 'integrity';
+        inspectorEl.hidden = false;
+        chart.resize();
+        renderInspector();
+      },
+    },
+    {
+      id: 'range',
+      targetSelector: '#apex-toggle-range',
+      title: '5. Analyze a Time Period',
+      body: 'Hold Shift and drag across the chart (or click Analyze) to see plain-English explanations of Return, Largest Drop (Max Drawdown), Volatility, and Data Availability.',
+      onEnter: () => {
+        const vr = chart.getVisibleRange();
+        if (vr) chart.setSelectedRange({ fromMs: Math.round((vr.fromMs + vr.toMs) / 2), toMs: vr.toMs });
+      },
+    },
+    {
+      id: 'quality',
+      targetSelector: '#apex-mode-badge',
+      title: '6. Data Quality & Source Honesty',
+      body: 'APEX always labels whether prices are Simulated, Replay, or Live Twelve Data, and highlights missing time intervals rather than inventing fake bars.',
+    },
+    {
+      id: 'compare',
+      targetSelector: '#apex-inspector',
+      title: '7. Compare Two Periods (Base-100)',
+      body: 'Pin any selected period as Range A, then select Range B to compare both periods on a normalized Base-100 curve that breaks honestly across missing intervals.',
+      onEnter: () => {
+        const vr = chart.getVisibleRange();
+        if (vr) {
+          const mid = Math.round((vr.fromMs + vr.toMs) / 2);
+          pinnedRangeA = chart.getRangeAnalysis({ fromMs: vr.fromMs, toMs: mid });
+          chart.setSelectedRange({ fromMs: mid, toMs: vr.toMs });
+        }
+      },
+    },
+    {
+      id: 'developer',
+      targetSelector: '#apex-persona-toggle',
+      title: '8. Pro Mode, Agent Export & Reusable SDK',
+      body: 'Switch between Simple and Pro anytime. In Pro mode, open Context for AI-agent JSON export or API Lab to test the standalone zero-dependency createChart() SDK.',
+    },
+  ]);
+
+  // First-Use Welcome Modal (skippable, remembers choice locally, reopenable anytime)
+  const welcomeModal = root.querySelector<HTMLElement>('#apex-welcome-modal')!;
+  function openWelcomeModal(): void {
+    welcomeModal.hidden = false;
+    welcomeModal.innerHTML = renderWelcomeModalHtml();
+    const markSeen = () => {
+      welcomeModal.hidden = true;
+      try {
+        window.localStorage.setItem('apex_welcome_seen', '1');
+      } catch {
+        // ignore
+      }
+    };
+    welcomeModal.querySelector('#apex-welcome-skip')?.addEventListener('click', markSeen);
+    welcomeModal.querySelector('#apex-welcome-skip-x')?.addEventListener('click', markSeen);
+    for (const card of Array.from(welcomeModal.querySelectorAll<HTMLButtonElement>('button[data-persona]'))) {
+      card.addEventListener('click', () => {
+        const persona = card.dataset['persona'] as UserPersona;
+        markSeen();
+        if (persona === 'beginner') {
+          applyExperienceMode('simple', true);
+          tour.start(0);
+        } else if (persona === 'analyst') {
+          applyExperienceMode('pro', true);
+        } else if (persona === 'developer') {
+          applyExperienceMode('pro', false);
+          playground.open();
+        }
+      });
+    }
+  }
+  welcomeModal.addEventListener('click', (ev) => {
+    if (ev.target === welcomeModal) {
+      welcomeModal.hidden = true;
+      try {
+        window.localStorage.setItem('apex_welcome_seen', '1');
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  // Restore saved presentation mode or show optional First-Use Welcome Modal
+  try {
+    const savedExp = window.localStorage.getItem('apex_experience_mode');
+    if (savedExp === 'simple' || savedExp === 'pro') {
+      applyExperienceMode(savedExp, false);
+    }
     if (window.localStorage.getItem('apex_onboarding_dismissed') !== '1') {
       onboardingBar.hidden = false;
+    }
+    if (window.localStorage.getItem('apex_welcome_seen') !== '1') {
+      openWelcomeModal();
     }
   } catch {
     // ignore storage errors
@@ -1129,7 +1457,8 @@ function mountTerminal(root: HTMLElement): void {
     }
     chart.resize();
   });
-  root.querySelector('#apex-onboard-guide')?.addEventListener('click', toggleHelp);
+  root.querySelector('#apex-onboard-tour')?.addEventListener('click', () => tour.start(0));
+  root.querySelector('#apex-onboard-guide')?.addEventListener('click', openWelcomeModal);
   root.querySelector('#apex-onboard-reset')?.addEventListener('click', () => {
     chart.setAutoScalePrice(true);
     chart.jumpToLive();

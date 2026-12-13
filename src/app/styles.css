@@ -8,11 +8,207 @@
   --apex-text-secondary: #8b949e;
   --apex-text-muted: #5a6472;
   --apex-accent-teal: #2dd4bf;
+  --apex-accent: #2dd4bf;
   --apex-bull: #10b981;
   --apex-bear: #ef4444;
   --apex-warn: #f59e0b;
+  --apex-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --apex-backdrop: rgba(6, 9, 14, 0.72);
   --apex-font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --apex-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme='light'] {
+  --apex-bg-canvas: #f8fafc;
+  --apex-bg-surface: #ffffff;
+  --apex-bg-elevated: #f1f5f9;
+  --apex-border: #dbe3ec;
+  --apex-grid: #e8eef5;
+  --apex-text-primary: #0f172a;
+  --apex-text-secondary: #475569;
+  --apex-text-muted: #64748b;
+  --apex-accent-teal: #0d9488;
+  --apex-accent: #0d9488;
+  --apex-bull: #059669;
+  --apex-bear: #dc2626;
+  --apex-warn: #d97706;
+  --apex-shadow: 0 16px 40px rgba(15, 23, 42, 0.14);
+  --apex-backdrop: rgba(15, 23, 42, 0.42);
+}
+
+/* Presentation mode progressive disclosure */
+[data-experience='simple'] .apex-pro-only {
+  display: none !important;
+}
+
+/* First-Use Welcome Modal & Market Discovery Modal */
+.apex-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--apex-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.apex-modal-backdrop[hidden] {
+  display: none !important;
+}
+
+.apex-modal-card {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--apex-bg-surface);
+  color: var(--apex-text-primary);
+  border: 1px solid var(--apex-border);
+  border-radius: 12px;
+  padding: 24px;
+  box-shadow: var(--apex-shadow);
+}
+
+.apex-welcome-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 18px 0 14px;
+}
+
+@media (max-width: 640px) {
+  .apex-welcome-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.apex-persona-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--apex-border);
+  background: var(--apex-bg-elevated);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.apex-persona-card:hover {
+  border-color: var(--apex-accent-teal);
+  transform: translateY(-1px);
+}
+
+.apex-persona-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--apex-text-primary);
+}
+
+.apex-persona-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--apex-text-secondary);
+}
+
+/* Interactive Spotlight Onboarding Tour */
+.apex-tour-spotlight {
+  position: fixed;
+  z-index: 88;
+  pointer-events: none;
+  border: 2px solid var(--apex-accent-teal);
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px var(--apex-backdrop);
+  transition: all 0.2s ease;
+}
+
+.apex-tour-popover {
+  position: fixed;
+  z-index: 90;
+  width: min(360px, calc(100vw - 24px));
+  background: var(--apex-bg-surface);
+  color: var(--apex-text-primary);
+  border: 1px solid var(--apex-accent-teal);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: var(--apex-shadow);
+}
+
+/* Human-readable Storytelling Metric Cards */
+.apex-story-card {
+  border: 1px solid var(--apex-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--apex-bg-elevated);
+}
+
+.apex-story-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.apex-story-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--apex-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.apex-story-value {
+  font-family: var(--apex-font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.apex-story-explain {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--apex-text-secondary);
+  margin: 0;
+}
+
+.apex-instrument-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--apex-border);
+  background: var(--apex-bg-elevated);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.apex-instrument-btn:hover {
+  border-color: var(--apex-accent-teal);
+}
+
+.apex-market-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--apex-border);
+  background: var(--apex-bg-elevated);
+  cursor: pointer;
+  text-align: left;
+  margin-bottom: 6px;
+}
+
+.apex-market-row:hover {
+  border-color: var(--apex-accent-teal);
 }
 
 *,
@@ -242,8 +438,9 @@ select:focus-visible,
   flex-wrap: wrap;
   gap: 10px;
   padding: 4px 8px;
-  background-color: rgba(11, 14, 17, 0.84);
-  border: 1px solid rgba(35, 42, 53, 0.85);
+  background-color: var(--apex-bg-surface);
+  border: 1px solid var(--apex-border);
+  opacity: 0.94;
   border-radius: 4px;
   font-family: var(--apex-font-mono);
   font-variant-numeric: tabular-nums;

@@ -589,6 +589,16 @@ export function createChart(
       renderer.markBaseDirty();
     },
 
+    setTheme(theme: Partial<ChartOptions['theme']>): void {
+      if (!assertAlive()) return;
+      options = {
+        ...options,
+        theme: { ...options.theme, ...theme },
+      };
+      renderer.markBaseDirty();
+      renderer.markOverlayDirty();
+    },
+
     resize(width?: number, height?: number): void {
       doResize(width, height);
     },
