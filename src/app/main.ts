@@ -13,10 +13,12 @@ import type {
 } from '../api/index.ts';
 import {
   MarketFeedManager,
+  MarketReplayController,
   SYNTHETIC_INSTRUMENTS,
   SyntheticFaultAdapter,
+  generateSyntheticHistory,
 } from '../feeds/index.ts';
-import type { SyntheticInstrument } from '../feeds/index.ts';
+import type { ReplaySpeed, SyntheticInstrument } from '../feeds/index.ts';
 
 const TIMEFRAMES: readonly Timeframe[] = ['1s', '1m', '5m', '15m', '1h'];
 
@@ -51,7 +53,7 @@ function mountTerminal(root: HTMLElement): void {
             <span id="apex-live-price" class="apex-price-value">—</span>
             <span id="apex-live-delta" class="apex-price-delta">—</span>
           </div>
-          <span class="apex-sim-badge" title="Deterministic simulated stream until official Twelve Data credentials are connected">
+          <span id="apex-mode-badge" class="apex-sim-badge" title="Deterministic simulated stream until official Twelve Data credentials are connected">
             SIMULATED STREAM
           </span>
         </div>
@@ -122,6 +124,7 @@ function mountTerminal(root: HTMLElement): void {
   `;
 
   const symbolSelect = root.querySelector<HTMLSelectElement>('#apex-symbol')!;
+  const modeBadgeEl = root.querySelector<HTMLElement>('#apex-mode-badge')!;
   const livePriceEl = root.querySelector<HTMLElement>('#apex-live-price')!;
   const liveDeltaEl = root.querySelector<HTMLElement>('#apex-live-delta')!;
   const tfGroup = root.querySelector<HTMLElement>('#apex-tf-group')!;
@@ -188,6 +191,14 @@ function mountTerminal(root: HTMLElement): void {
     baseReconnectDelayMs: 1_200,
     maxReconnectDelayMs: 10_000,
     historyLimit: 240,
+  });
+  const replayController = new MarketReplayController(chart, 500);
+  replayController.subscribe(() => {
+    const rs = replayController.getState();
+    modeBadgeEl.textContent = rs.active ? 'SIMULATED REPLAY' : 'SIMULATED STREAM';
+    if (!inspectorEl.hidden && activeTab === 'integrity') {
+      renderIntegrityTab();
+    }
   });
 
   function updateOhlcStrip(candle: Candle | null): void {
@@ -475,15 +486,38 @@ function mountTerminal(root: HTMLElement): void {
       </div>
 
       <div class="apex-sim-lab">
-        <h3 class="apex-section-title" style="color: var(--apex-warn); margin-bottom: 4px;">Fault Simulation Lab</h3>
-        <p class="apex-muted-note" style="margin: 0;">Inject real faults into the live engine pipeline to verify reconciliation &amp; recovery:</p>
-        <div class="apex-sim-lab-grid">
-          <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Inject Duplicate</button>
-          <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Inject Out-of-Order</button>
-          <button type="button" id="sim-corr" class="apex-btn apex-btn-outline">Inject Correction</button>
-          <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect + Backfill</button>
-          <button type="button" id="sim-stale" class="apex-btn apex-btn-outline" style="grid-column: span 2;">Simulate Stale Stream (5s)</button>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+          <h3 class="apex-section-title" style="color: var(--apex-warn); margin: 0;">${replayController.getState().active ? 'Deterministic Replay Lab' : 'Fault Simulation Lab'}</h3>
+          <button type="button" id="sim-toggle-replay" class="apex-btn">${replayController.getState().active ? 'Exit Replay' : 'Enter Replay'}</button>
         </div>
+        ${
+          replayController.getState().active
+            ? (() => {
+                const rs = replayController.getState();
+                return `
+                  <p class="apex-muted-note" style="margin:0 0 6px 0;">Zero-leakage synthetic replay (${rs.cursor}/${rs.totalBars} bars). Not live market data.</p>
+                  <input type="range" id="replay-scrub" min="1" max="${rs.totalBars}" value="${rs.cursor}" style="width:100%;margin-bottom:6px;" />
+                  <div class="apex-sim-lab-grid">
+                    <button type="button" id="replay-play" class="apex-btn apex-btn-outline">${rs.playing ? 'Pause' : 'Play'}</button>
+                    <button type="button" id="replay-step" class="apex-btn apex-btn-outline">Step +1</button>
+                    <button type="button" id="replay-restart" class="apex-btn apex-btn-outline">Restart</button>
+                    <button type="button" id="replay-speed" class="apex-btn apex-btn-outline">Speed: ${rs.speed}x</button>
+                    <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Dup Fault</button>
+                    <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Delayed Fault</button>
+                    <button type="button" id="sim-gap" class="apex-btn apex-btn-outline">Missing Gap</button>
+                    <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect</button>
+                  </div>`;
+              })()
+            : `
+              <p class="apex-muted-note" style="margin: 0;">Inject real faults into the live engine pipeline to verify reconciliation &amp; recovery:</p>
+              <div class="apex-sim-lab-grid">
+                <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Inject Duplicate</button>
+                <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Inject Out-of-Order</button>
+                <button type="button" id="sim-corr" class="apex-btn apex-btn-outline">Inject Correction</button>
+                <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect + Backfill</button>
+                <button type="button" id="sim-stale" class="apex-btn apex-btn-outline" style="grid-column: span 2;">Simulate Stale Stream (5s)</button>
+              </div>`
+        }
       </div>
 
       <h3 class="apex-section-title" style="margin-top:12px;">Detected Gaps (Click to Inspect)</h3>
@@ -516,17 +550,58 @@ function mountTerminal(root: HTMLElement): void {
       });
     }
 
+    inspectorBody.querySelector('#sim-toggle-replay')?.addEventListener('click', () => {
+      if (replayController.getState().active) {
+        replayController.exit();
+        void loadInstrumentAndStream();
+      } else {
+        feedManager.stop();
+        const replayBars = generateSyntheticHistory({
+          instrument: activeInstrument,
+          timeframe: activeTimeframe,
+          barCount: 160,
+          endTimestampMs: Date.now(),
+        });
+        replayController.load(replayBars, activeInstrument.descriptor, activeTimeframe, 40);
+      }
+    });
+    inspectorBody.querySelector('#replay-play')?.addEventListener('click', () => {
+      if (replayController.getState().playing) replayController.pause();
+      else replayController.play();
+    });
+    inspectorBody.querySelector('#replay-step')?.addEventListener('click', () => {
+      replayController.stepForward();
+    });
+    inspectorBody.querySelector('#replay-restart')?.addEventListener('click', () => {
+      replayController.restart();
+    });
+    inspectorBody.querySelector('#replay-speed')?.addEventListener('click', () => {
+      const cur = replayController.getState().speed;
+      const next: ReplaySpeed = cur === 1 ? 5 : cur === 5 ? 20 : 1;
+      replayController.setSpeed(next);
+    });
+    inspectorBody.querySelector<HTMLInputElement>('#replay-scrub')?.addEventListener('input', (ev) => {
+      const val = Number((ev.target as HTMLInputElement).value);
+      replayController.seek(val);
+    });
+    inspectorBody.querySelector('#sim-gap')?.addEventListener('click', () => {
+      replayController.injectScenario('missing_interval');
+    });
+
     inspectorBody.querySelector('#sim-dup')?.addEventListener('click', () => {
-      faultAdapter.injectDuplicateTick();
+      if (replayController.getState().active) replayController.injectScenario('duplicate');
+      else faultAdapter.injectDuplicateTick();
     });
     inspectorBody.querySelector('#sim-ooo')?.addEventListener('click', () => {
-      faultAdapter.injectOutOfOrderTick();
+      if (replayController.getState().active) replayController.injectScenario('delayed');
+      else faultAdapter.injectOutOfOrderTick();
     });
     inspectorBody.querySelector('#sim-corr')?.addEventListener('click', () => {
       faultAdapter.injectHistoricalCorrection();
     });
     inspectorBody.querySelector('#sim-disc')?.addEventListener('click', () => {
-      faultAdapter.injectDisconnect();
+      if (replayController.getState().active) replayController.injectScenario('disconnect_recover');
+      else faultAdapter.injectDisconnect();
     });
     inspectorBody.querySelector('#sim-stale')?.addEventListener('click', () => {
       faultAdapter.injectStaleFeed(6_000);
@@ -747,6 +822,7 @@ function mountTerminal(root: HTMLElement): void {
 
   window.addEventListener('beforeunload', () => {
     clearInterval(pricePollTimer);
+    replayController.destroy();
     feedManager.destroy();
     chart.destroy();
   });
