@@ -132,8 +132,8 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
     openState = true;
     hostEl.hidden = false;
     hostEl.innerHTML = `
-      <div style="display:flex;flex-direction:column;height:100%;background:var(--apex-bg);color:var(--apex-text);overflow:auto;padding:14px;gap:12px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--apex-border);padding-bottom:10px;">
+      <div style="display:flex;flex-direction:column;height:100%;background:#0B0E11;color:#E6EDF3;overflow:auto;padding:16px 20px;gap:14px;box-sizing:border-box;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid #222933;padding-bottom:10px;">
           <div>
             <strong style="font-size:14px;letter-spacing:0.04em;">APEX PUBLIC API PLAYGROUND</strong>
             <span class="apex-sim-badge" style="margin-left:8px;">ZERO-DEPENDENCY PUBLIC API</span>
@@ -152,21 +152,21 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
           <button type="button" id="pg-recreate" class="apex-btn apex-btn-outline">8. Destroy &amp; Recreate</button>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;min-height:280px;">
-          <div style="display:flex;flex-direction:column;border:1px solid var(--apex-border);border-radius:6px;overflow:hidden;background:var(--apex-surface);">
-            <div style="padding:6px 10px;font-size:11px;color:var(--apex-text-muted);border-bottom:1px solid var(--apex-border);">Instance A — Primary API Sandbox (BTC/USD)</div>
-            <div id="pg-chart-primary" style="flex:1;min-height:240px;position:relative;"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;min-height:300px;">
+          <div style="display:flex;flex-direction:column;border:1px solid #222933;border-radius:6px;overflow:hidden;background:#141922;">
+            <div style="padding:7px 10px;font-size:11px;color:#8B949E;border-bottom:1px solid #222933;background:#0F131A;">Instance A — Primary API Sandbox (BTC/USD)</div>
+            <div id="pg-chart-primary" style="flex:1;min-height:260px;position:relative;"></div>
           </div>
-          <div style="display:flex;flex-direction:column;border:1px solid var(--apex-border);border-radius:6px;overflow:hidden;background:var(--apex-surface);">
-            <div style="padding:6px 10px;font-size:11px;color:var(--apex-text-muted);border-bottom:1px solid var(--apex-border);">Instance B — Isolated Multi-Instance Peer (ETH/USD · 5m)</div>
-            <div id="pg-chart-peer" style="flex:1;min-height:240px;position:relative;"></div>
+          <div style="display:flex;flex-direction:column;border:1px solid #222933;border-radius:6px;overflow:hidden;background:#141922;">
+            <div style="padding:7px 10px;font-size:11px;color:#8B949E;border-bottom:1px solid #222933;background:#0F131A;">Instance B — Isolated Multi-Instance Peer (ETH/USD · 5m)</div>
+            <div id="pg-chart-peer" style="flex:1;min-height:260px;position:relative;"></div>
           </div>
         </div>
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
           <div style="display:flex;flex-direction:column;gap:6px;">
             <span class="apex-section-title" style="margin:0;">Live Public API Response / UpdateReceipt</span>
-            <pre id="pg-output" class="apex-json-preview" style="max-height:220px;margin:0;"></pre>
+            <pre id="pg-output" class="apex-json-preview" style="max-height:230px;margin:0;background:#141922;border:1px solid #222933;"></pre>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;align-items:center;justify-content:space-between;">
@@ -176,7 +176,7 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
               </div>
               <button type="button" id="pg-copy-snippet" class="apex-btn apex-btn-outline">Copy Snippet</button>
             </div>
-            <pre id="pg-snippet" class="apex-json-preview" style="max-height:220px;margin:0;">${escapeHtml(TYPESCRIPT_SNIPPET)}</pre>
+            <pre id="pg-snippet" class="apex-json-preview" style="max-height:230px;margin:0;background:#141922;border:1px solid #222933;">${escapeHtml(TYPESCRIPT_SNIPPET)}</pre>
           </div>
         </div>
       </div>
