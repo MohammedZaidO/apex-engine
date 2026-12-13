@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>APEX Engine — Vanilla JS Example</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0e11; color: #e6edf3; font-family: Inter, sans-serif; }
+      #chart { width: 100%; height: calc(100% - 40px); }
+      header { height: 40px; display: flex; align-items: center; padding: 0 12px; border-bottom: 1px solid #232a35; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <header>APEX Engine — Vanilla JavaScript Standalone Embed (Simulated Data)</header>
+    <div id="chart"></div>
+    <script type="module">
+      import { createChart } from '../../src/api/index.ts';
+      import { SYNTHETIC_INSTRUMENTS, generateSyntheticHistory } from '../../src/feeds/index.ts';
+
+      const container = document.getElementById('chart');
+      const chart = createChart(container, { timeframe: '1m', renderMode: 'candlestick' });
+      const inst = SYNTHETIC_INSTRUMENTS[0];
+
+      chart.setSeries(inst.descriptor);
+      chart.setHistory(
+        generateSyntheticHistory({
+          instrument: inst,
+          timeframe: '1m',
+          barCount: 180,
+          endTimestampMs: Date.now(),
+        }),
+      );
+      chart.setConnectionState('connected');
+
+      window.addEventListener('beforeunload', () => chart.destroy());
+    </script>
+  </body>
+</html>

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>APEX Engine — Multi-Instance Example</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0e11; color: #e6edf3; font-family: Inter, sans-serif; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: #232a35; height: calc(100% - 40px); }
+      .pane { background: #0b0e11; position: relative; }
+      header { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid #232a35; font-size: 12px; }
+      button { background: #191f28; color: #e6edf3; border: 1px solid #232a35; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11px; }
+      @media (max-width: 768px) { .grid { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span>APEX Engine — Two Independent Chart Instances (Simulated)</span>
+      <button id="toggle-right" type="button">Destroy Right Instance</button>
+    </header>
+    <div class="grid">
+      <div id="chart-left" class="pane"></div>
+      <div id="chart-right" class="pane"></div>
+    </div>
+    <script type="module">
+      import { createChart } from '../../src/api/index.ts';
+      import { SYNTHETIC_INSTRUMENTS, generateSyntheticHistory } from '../../src/feeds/index.ts';
+
+      const left = createChart(document.getElementById('chart-left'), { timeframe: '1m', renderMode: 'candlestick' });
+      left.setSeries(SYNTHETIC_INSTRUMENTS[0].descriptor);
+      left.setHistory(generateSyntheticHistory({ instrument: SYNTHETIC_INSTRUMENTS[0], timeframe: '1m', barCount: 160, endTimestampMs: Date.now() }));
+      left.setConnectionState('connected');
+
+      let right = createChart(document.getElementById('chart-right'), { timeframe: '5m', renderMode: 'line' });
+      right.setSeries(SYNTHETIC_INSTRUMENTS[2].descriptor);
+      right.setHistory(generateSyntheticHistory({ instrument: SYNTHETIC_INSTRUMENTS[2], timeframe: '5m', barCount: 160, endTimestampMs: Date.now() }));
+      right.setConnectionState('connected');
+
+      const btn = document.getElementById('toggle-right');
+      btn.addEventListener('click', () => {
+        if (right) {
+          right.destroy();
+          right = null;
+          btn.textContent = 'Remount Right Instance';
+        } else {
+          right = createChart(document.getElementById('chart-right'), { timeframe: '5m', renderMode: 'line' });
+          right.setSeries(SYNTHETIC_INSTRUMENTS[2].descriptor);
+          right.setHistory(generateSyntheticHistory({ instrument: SYNTHETIC_INSTRUMENTS[2], timeframe: '5m', barCount: 160, endTimestampMs: Date.now() }));
+          right.setConnectionState('connected');
+          btn.textContent = 'Destroy Right Instance';
+        }
+      });
+    </script>
+  </body>
+</html>

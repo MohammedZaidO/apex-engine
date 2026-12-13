@@ -22,7 +22,10 @@
 - **Delivered:** Integrated **Data Integrity Lens** (visual gap bands on Canvas, click-to-focus gap list, reverse-chronological event timeline, genuine Fault Simulation Lab injecting duplicate/out-of-order/correction/disconnect+backfill/stale-stream faults through the real engine pipeline) and **Intelligent Range Inspector** (Shift+Drag / toggle / Analyze Visible Viewport, return, max drawdown with peak & trough UTC timestamps, unannualized log-return realized volatility, high/low, coverage %, quality warning pills, expandable versioned JSON v1.0.0 preview & Copy AI-Agent JSON).
 - **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 29/29 PASS, `build` PASS (20.62 kB gzipped JS).
 
+## Batch 6 — Developer Experience, Examples & Portability Docs (Completed)
+- **Delivered:** `docs/API_REFERENCE.md` (with honest browser encapsulation boundary), `docs/ANALYTICS_SCHEMA.md` (versioned JSON `1.0.0` schema & warning codes), `docs/FLUTTER_PORTABILITY.md` (1:1 Dart/Flutter module & `CustomPainter` translation map), working examples (`examples/vanilla-js/index.html`, `examples/typescript/basic.ts`, `examples/multi-instance/index.html`), and automated `tests/api/lifecycle.test.ts` verifying 50x repeated `createChart()`/`destroy()` cycles, zero DOM/global leaks, idempotent teardown, and multi-instance isolation.
+- **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 31/31 PASS (6 files), `build` PASS.
+
 ## Remaining Batches
-- **Batch 6:** DX examples (vanilla JS, TS, embeddable, multi-instance), developer playground, API reference, JSON schema doc, Flutter portability guide, `destroy()` leak audit.
 - **Batch 7:** Comprehensive tests, reproducible 1k/10k/100k candle benchmarks, bundle/security audit, GitHub Actions CI.
 - **Batch 8:** Production deployment, live URL verification, screenshots, demo script, judging Q&A.
