@@ -1,6 +1,7 @@
 import './styles.css';
 import { createChart } from '../api/index.ts';
 import { compareRanges } from '../core/index.ts';
+import { createDeveloperPlayground } from './playground.ts';
 import type {
   ApexChartHandle,
   Candle,
@@ -81,8 +82,13 @@ function mountTerminal(root: HTMLElement): void {
           <button type="button" id="apex-auto-scale" class="apex-btn apex-btn-outline" title="Reset Auto Price Scale">
             Auto
           </button>
+          <button type="button" id="apex-open-playground" class="apex-btn apex-btn-outline" title="Open Interactive Public API Playground">
+            API Lab
+          </button>
         </div>
       </header>
+
+      <div id="apex-playground-host" style="position:fixed;inset:0;z-index:50;" hidden></div>
 
       <div class="apex-workspace">
         <main class="apex-chart-stage">
@@ -820,8 +826,15 @@ function mountTerminal(root: HTMLElement): void {
     }
   });
 
+  const playgroundHost = root.querySelector<HTMLElement>('#apex-playground-host')!;
+  const playground = createDeveloperPlayground(playgroundHost);
+  root.querySelector<HTMLButtonElement>('#apex-open-playground')!.addEventListener('click', () => {
+    playground.open();
+  });
+
   window.addEventListener('beforeunload', () => {
     clearInterval(pricePollTimer);
+    playground.destroy();
     replayController.destroy();
     feedManager.destroy();
     chart.destroy();
