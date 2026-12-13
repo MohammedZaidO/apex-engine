@@ -1,0 +1,21 @@
+{
+  "name": "apex-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "APEX Engine — Market intelligence. Engineered from the ground up.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "typecheck:core": "tsc -p tsconfig.core.json --noEmit",
+    "typecheck": "npm run typecheck:core && tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.1.1"
+  }
+}

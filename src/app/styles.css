@@ -1,0 +1,121 @@
+:root {
+  --apex-bg-canvas: #0b0e11;
+  --apex-bg-surface: #12161c;
+  --apex-bg-elevated: #191f28;
+  --apex-border: #232a35;
+  --apex-grid: #171d26;
+  --apex-text-primary: #e6edf3;
+  --apex-text-secondary: #8b949e;
+  --apex-text-muted: #5a6472;
+  --apex-accent-teal: #2dd4bf;
+  --apex-bull: #10b981;
+  --apex-bear: #ef4444;
+  --apex-warn: #f59e0b;
+  --apex-font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --apex-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#apex-root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background-color: var(--apex-bg-canvas);
+  color: var(--apex-text-primary);
+  font-family: var(--apex-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.apex-shell {
+  display: grid;
+  grid-template-rows: 40px 1fr 24px;
+  width: 100%;
+  height: 100%;
+}
+
+.apex-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background-color: var(--apex-bg-surface);
+  border-bottom: 1px solid var(--apex-border);
+  font-size: 12px;
+}
+
+.apex-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.apex-brand-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--apex-accent-teal);
+}
+
+.apex-meta {
+  font-family: var(--apex-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--apex-text-secondary);
+}
+
+.apex-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--apex-bg-canvas);
+  padding: 24px;
+}
+
+.apex-placeholder {
+  max-width: 520px;
+  border: 1px solid var(--apex-border);
+  background-color: var(--apex-bg-surface);
+  padding: 16px 20px;
+}
+
+.apex-placeholder h1 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.apex-placeholder p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--apex-text-secondary);
+}
+
+.apex-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background-color: var(--apex-bg-surface);
+  border-top: 1px solid var(--apex-border);
+  font-family: var(--apex-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--apex-text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
