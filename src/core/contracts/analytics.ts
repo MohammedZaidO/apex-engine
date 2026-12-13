@@ -62,3 +62,46 @@ export interface RangeAnalysisResult {
   readonly metrics: RangeAnalysisMetrics;
   readonly qualityWarnings: readonly RangeQualityWarningCode[];
 }
+
+export type RangeComparisonWarningCode =
+  | 'EMPTY_RANGE_A'
+  | 'EMPTY_RANGE_B'
+  | 'TIMEFRAME_MISMATCH'
+  | 'SYMBOL_MISMATCH'
+  | 'DURATION_MISMATCH'
+  | 'INCOMPLETE_COVERAGE_A'
+  | 'INCOMPLETE_COVERAGE_B'
+  | 'INTEGRITY_WARNINGS_PRESENT';
+
+export interface RangeComparisonDeltas {
+  /** B minus A in percentage points (pp). */
+  readonly returnDiffPp: number | null;
+  /** B minus A in quote-price absolute units. */
+  readonly returnAbsoluteDiff: number | null;
+  /** B minus A in percentage points (pp); positive means B had a shallower drawdown. */
+  readonly maxDrawdownDiffPp: number | null;
+  /** B minus A in percentage points per bar (pp). */
+  readonly realizedVolatilityDiffPp: number | null;
+  /** B minus A in percentage points (pp). */
+  readonly priceRangeDiffPp: number | null;
+  readonly observationCountDiff: number;
+  /** B minus A in coverage ratio units (e.g. -0.05 = -5pp coverage). */
+  readonly coverageRatioDiff: number | null;
+  /** Normalized ending index (base 100 at startOpen) for A and B. */
+  readonly normalizedEndA: number | null;
+  readonly normalizedEndB: number | null;
+}
+
+export interface RangeComparisonResult {
+  readonly schemaVersion: typeof RANGE_ANALYSIS_SCHEMA_VERSION;
+  readonly generatedAtMs: EpochMs;
+  readonly rangeA: RangeAnalysisResult;
+  readonly rangeB: RangeAnalysisResult;
+  readonly deltas: RangeComparisonDeltas;
+  readonly units: {
+    readonly diffPctPoints: 'percentage_points';
+    readonly normalizedBase: 100;
+    readonly timestamps: 'utc_epoch_ms';
+  };
+  readonly compatibilityWarnings: readonly RangeComparisonWarningCode[];
+}

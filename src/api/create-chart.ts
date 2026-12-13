@@ -4,6 +4,7 @@ import {
   SeriesStore,
   ViewportManager,
   analyzeRange,
+  compareRanges,
 } from '../core/index.ts';
 import type {
   Candle,
@@ -16,6 +17,7 @@ import type {
   MarketUpdateEvent,
   PriceScaleMode,
   RangeAnalysisResult,
+  RangeComparisonResult,
   SeriesDescriptor,
   SeriesRenderMode,
   TimeRange,
@@ -605,6 +607,10 @@ export function createChart(
 
     getRangeAnalysis(range: TimeRange): RangeAnalysisResult {
       return computeRangeAnalysis(range);
+    },
+
+    compareRanges(rangeA: TimeRange, rangeB: TimeRange): RangeComparisonResult {
+      return compareRanges(computeRangeAnalysis(rangeA), computeRangeAnalysis(rangeB), Date.now());
     },
 
     getDataQuality(range?: TimeRange): DataQualityReport {

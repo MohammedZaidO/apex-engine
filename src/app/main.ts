@@ -1,5 +1,6 @@
 import './styles.css';
 import { createChart } from '../api/index.ts';
+import { compareRanges } from '../core/index.ts';
 import type {
   ApexChartHandle,
   Candle,
@@ -156,6 +157,7 @@ function mountTerminal(root: HTMLElement): void {
   let activeTab: 'range' | 'integrity' | 'diagnostics' = 'range';
   let selectedEventId: string | null = null;
   let latestAnalysis: RangeAnalysisResult | null = null;
+  let pinnedRangeA: RangeAnalysisResult | null = null;
   let showJsonPreview = false;
   let referenceOpen = activeInstrument.basePrice;
 
@@ -254,7 +256,41 @@ function mountTerminal(root: HTMLElement): void {
         ? latestAnalysis.qualityWarnings.map((w) => `<span class="apex-warning-pill">${w}</span>`).join('')
         : '<span class="apex-muted-note">No data-quality warnings in selected window.</span>';
 
-    const jsonText = JSON.stringify(latestAnalysis, null, 2);
+    const comparison = pinnedRangeA ? compareRanges(pinnedRangeA, latestAnalysis) : null;
+    const jsonText = JSON.stringify(comparison ?? latestAnalysis, null, 2);
+
+    const comparisonHtml = comparison
+      ? (() => {
+          const d = comparison.deltas;
+          const fmtPp = (v: number | null) =>
+            v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)} pp`;
+          const cmpWarnHtml =
+            comparison.compatibilityWarnings.length > 0
+              ? comparison.compatibilityWarnings
+                  .map((w) => `<span class="apex-warning-pill">${w}</span>`)
+                  .join('')
+              : '<span class="apex-muted-note">Intervals are duration &amp; coverage compatible.</span>';
+          return `
+            <div class="apex-sim-lab" style="border-color: rgba(45, 212, 191, 0.35); background: rgba(45, 212, 191, 0.04);">
+              <h3 class="apex-section-title" style="color: var(--apex-accent); margin-bottom: 4px;">Compare B vs Pinned A</h3>
+              <div class="apex-kv-grid">
+                <span class="apex-kv-label">Return &Delta; (pp)</span>
+                <span class="apex-kv-val ${d.returnDiffPp !== null ? (d.returnDiffPp >= 0 ? 'is-up' : 'is-down') : ''}">${fmtPp(d.returnDiffPp)}</span>
+                <span class="apex-kv-label">Return &Delta; (abs)</span>
+                <span class="apex-kv-val">${d.returnAbsoluteDiff !== null ? `${d.returnAbsoluteDiff >= 0 ? '+' : ''}${d.returnAbsoluteDiff.toFixed(p)}` : '—'}</span>
+                <span class="apex-kv-label">Max DD &Delta; (pp)</span>
+                <span class="apex-kv-val">${fmtPp(d.maxDrawdownDiffPp)}</span>
+                <span class="apex-kv-label">Vol/Bar &Delta; (pp)</span>
+                <span class="apex-kv-val">${d.realizedVolatilityDiffPp !== null ? `${d.realizedVolatilityDiffPp >= 0 ? '+' : ''}${d.realizedVolatilityDiffPp.toFixed(3)} pp` : '—'}</span>
+                <span class="apex-kv-label">Normalized (100)</span>
+                <span class="apex-kv-val">A ${fmtNum(d.normalizedEndA, 1)} / B ${fmtNum(d.normalizedEndB, 1)}</span>
+                <span class="apex-kv-label">Obs (A / B)</span>
+                <span class="apex-kv-val">${comparison.rangeA.metrics.observationCount} / ${comparison.rangeB.metrics.observationCount}</span>
+              </div>
+              <div style="margin-top:6px;">${cmpWarnHtml}</div>
+            </div>`;
+        })()
+      : '';
 
     inspectorBody.innerHTML = `
       <h2 class="apex-section-title">${escapeHtml(latestAnalysis.symbol)} · ${latestAnalysis.timeframe} (v${latestAnalysis.schemaVersion})</h2>
@@ -283,21 +319,27 @@ function mountTerminal(root: HTMLElement): void {
         Methodology: sample stddev of log returns (unannualized), peak-to-trough drawdown. Descriptive only — no forecasts.
       </p>
       <div>${warningsHtml}</div>
+      ${comparisonHtml}
       <div class="apex-actions-row">
-        <button type="button" id="apex-copy-json" class="apex-btn apex-btn-outline">Copy AI-Agent JSON</button>
+        <button type="button" id="apex-pin-a" class="apex-btn apex-btn-outline">${pinnedRangeA ? 'Unpin Range A' : 'Pin as Range A'}</button>
+        <button type="button" id="apex-copy-json" class="apex-btn apex-btn-outline">${comparison ? 'Copy Compare JSON' : 'Copy AI-Agent JSON'}</button>
         <button type="button" id="apex-toggle-json" class="apex-btn">${showJsonPreview ? 'Hide JSON' : 'Inspect JSON'}</button>
         <button type="button" id="apex-clear-range" class="apex-btn">Clear</button>
       </div>
       ${showJsonPreview ? `<pre class="apex-json-preview">${escapeHtml(jsonText)}</pre>` : ''}
     `;
 
+    inspectorBody.querySelector('#apex-pin-a')?.addEventListener('click', () => {
+      pinnedRangeA = pinnedRangeA ? null : latestAnalysis;
+      renderInspector();
+    });
     inspectorBody.querySelector('#apex-copy-json')?.addEventListener('click', () => {
       void navigator.clipboard?.writeText(jsonText);
       const copyBtn = inspectorBody.querySelector<HTMLButtonElement>('#apex-copy-json');
       if (copyBtn) {
         copyBtn.textContent = 'Copied JSON';
         setTimeout(() => {
-          copyBtn.textContent = 'Copy AI-Agent JSON';
+          copyBtn.textContent = comparison ? 'Copy Compare JSON' : 'Copy AI-Agent JSON';
         }, 1500);
       }
     });

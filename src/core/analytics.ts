@@ -3,6 +3,8 @@ import type {
   DataQualityReport,
   EpochMs,
   RangeAnalysisResult,
+  RangeComparisonResult,
+  RangeComparisonWarningCode,
   RangeQualityWarningCode,
   SeriesDescriptor,
   TimeRange,
@@ -199,5 +201,74 @@ export function analyzeRange(input: AnalyzeRangeInput): RangeAnalysisResult {
       totalVolume: hasAnyVolume ? totalVolume : null,
     },
     qualityWarnings: warnings,
+  };
+}
+
+function diffOrNull(b: number | null, a: number | null): number | null {
+  return b !== null && a !== null ? b - a : null;
+}
+
+/**
+ * Deterministic comparative analytics between two independently analyzed ranges (B vs A).
+ * Explicitly distinguishes percentage-point differences (pp) from absolute price differences,
+ * computes base-100 normalized endpoints, and emits compatibility warnings when durations,
+ * timeframes, symbols, or data coverage diverge.
+ */
+export function compareRanges(
+  rangeA: RangeAnalysisResult,
+  rangeB: RangeAnalysisResult,
+  nowMs: EpochMs = Math.max(rangeA.generatedAtMs, rangeB.generatedAtMs),
+): RangeComparisonResult {
+  const warnings: RangeComparisonWarningCode[] = [];
+
+  if (rangeA.metrics.observationCount === 0) warnings.push('EMPTY_RANGE_A');
+  if (rangeB.metrics.observationCount === 0) warnings.push('EMPTY_RANGE_B');
+  if (rangeA.timeframe !== rangeB.timeframe) warnings.push('TIMEFRAME_MISMATCH');
+  if (rangeA.symbol !== rangeB.symbol) warnings.push('SYMBOL_MISMATCH');
+
+  const durA = Math.max(0, rangeA.requestedRange.toMs - rangeA.requestedRange.fromMs);
+  const durB = Math.max(0, rangeB.requestedRange.toMs - rangeB.requestedRange.fromMs);
+  if (durA > 0 && durB > 0) {
+    const ratio = Math.max(durA, durB) / Math.min(durA, durB);
+    if (ratio > 1.25) {
+      warnings.push('DURATION_MISMATCH');
+    }
+  }
+
+  if (rangeA.metrics.coverageRatio !== null && rangeA.metrics.coverageRatio < 1) {
+    warnings.push('INCOMPLETE_COVERAGE_A');
+  }
+  if (rangeB.metrics.coverageRatio !== null && rangeB.metrics.coverageRatio < 1) {
+    warnings.push('INCOMPLETE_COVERAGE_B');
+  }
+  if (rangeA.qualityWarnings.length > 0 || rangeB.qualityWarnings.length > 0) {
+    warnings.push('INTEGRITY_WARNINGS_PRESENT');
+  }
+
+  const mA = rangeA.metrics;
+  const mB = rangeB.metrics;
+
+  return {
+    schemaVersion: RANGE_ANALYSIS_SCHEMA_VERSION,
+    generatedAtMs: nowMs,
+    rangeA,
+    rangeB,
+    deltas: {
+      returnDiffPp: diffOrNull(mB.returnPct, mA.returnPct),
+      returnAbsoluteDiff: diffOrNull(mB.returnAbsolute, mA.returnAbsolute),
+      maxDrawdownDiffPp: diffOrNull(mB.maxDrawdownPct, mA.maxDrawdownPct),
+      realizedVolatilityDiffPp: diffOrNull(mB.realizedVolatilityPct, mA.realizedVolatilityPct),
+      priceRangeDiffPp: diffOrNull(mB.priceRangePct, mA.priceRangePct),
+      observationCountDiff: mB.observationCount - mA.observationCount,
+      coverageRatioDiff: diffOrNull(mB.coverageRatio, mA.coverageRatio),
+      normalizedEndA: mA.returnPct !== null ? 100 * (1 + mA.returnPct / 100) : null,
+      normalizedEndB: mB.returnPct !== null ? 100 * (1 + mB.returnPct / 100) : null,
+    },
+    units: {
+      diffPctPoints: 'percentage_points',
+      normalizedBase: 100,
+      timestamps: 'utc_epoch_ms',
+    },
+    compatibilityWarnings: warnings,
   };
 }

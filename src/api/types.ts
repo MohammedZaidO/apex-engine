@@ -10,6 +10,7 @@ import type {
   MarketUpdateEvent,
   PriceScaleMode,
   RangeAnalysisResult,
+  RangeComparisonResult,
   SeriesDescriptor,
   SeriesRenderMode,
   TimeRange,
@@ -86,6 +87,7 @@ export interface ApexChartHandle {
   resize(width?: number, height?: number): void;
   subscribe<K extends ChartEventType>(event: K, listener: ChartEventListener<K>): Unsubscribe;
   getRangeAnalysis(range: TimeRange): RangeAnalysisResult;
+  compareRanges(rangeA: TimeRange, rangeB: TimeRange): RangeComparisonResult;
   getDataQuality(range?: TimeRange): DataQualityReport;
   getDiagnostics(): ChartDiagnostics;
   setConnectionState(state: FeedConnectionState): void;
