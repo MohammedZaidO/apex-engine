@@ -61,18 +61,18 @@ select:focus-visible,
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  min-height: 44px;
-  padding: 6px 12px;
+  gap: 5px 8px;
+  min-height: 40px;
+  padding: 5px 10px;
   background-color: var(--apex-bg-surface);
   border-bottom: 1px solid var(--apex-border);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .apex-topbar-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 

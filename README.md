@@ -1,51 +1,91 @@
 # APEX Engine
 
-**Market intelligence. Engineered from the ground up.**
+**A reusable, zero-dependency financial charting SDK and live market intelligence terminal.**
 
-APEX Engine is a lean, zero-dependency financial charting engine written in pure TypeScript and native Canvas 2D, designed with a strictly portable core that compiles without DOM or browser APIs so it can be ported cleanly to mobile platforms such as Flutter/Dart.
+Built in pure TypeScript and native Canvas 2D with a compiler-enforced zero-DOM portable core (`tsconfig.core.json`, `ES2022` only) designed for clean 1:1 porting to Flutter/Dart, an official Twelve Data REST + WebSocket integration behind a secure server-side gateway, and judge-facing market intelligence tools.
 
-## Differentiators
+- **Public Production Demo (Simulated / Replay / API Lab):** [https://apex-engine-ie3a.vercel.app/](https://apex-engine-ie3a.vercel.app/)
+- **Standalone SDK Artifacts (`npm run build:sdk`):** `21.08 kB` gzipped ESM · `17.89 kB` gzipped UMD · full `.d.ts` declarations · **`0` runtime dependencies**
 
-1. **Data Integrity Lens** — Surfaces connection health, duplicate/out-of-order updates, historical corrections, and honest gap classification (`expected_closure`, `confirmed_missing`, `unknown_coverage`) directly on the chart.
-2. **Intelligent Range Inspector** — Turns any selected time interval into deterministic analytical evidence (return, max drawdown, realized volatility, price range, observation count, data coverage) via both an in-chart inspector and a versioned JSON API (`getRangeAnalysis()`) for developers and AI agents.
+---
 
-## Project Status (All 8 Batches Completed)
+## Architecture Overview
 
-- **Core & Renderer:** Compiler-enforced zero-DOM portable core (`tsconfig.core.json`, ES2022 only) + native two-layer DPR-aware Canvas 2D renderer (candlesticks, line, volume, linear/log/percentage scales, crosshair, pan/zoom/touch/keyboard).
-- **Real-Time Market Infrastructure:** `MarketFeedManager` with history/live race buffering, `AbortController` request cancellation, bounded exponential reconnect backoff, post-reconnect backfill reconciliation, and stale-stream watchdog. Includes deterministic `SyntheticFaultAdapter` (visibly labelled `SIMULATED STREAM`); official Twelve Data adapter plugs cleanly into `src/feeds/` once credentials/protocol spec are supplied.
-- **Two Signature Innovations:** Integrated **Data Integrity Lens + Fault Simulation Lab** and **Intelligent Range Inspector + AI-Agent JSON (`schemaVersion: "1.0.0"`)**.
-- **Measured Performance:** `20.62 kB` gzipped JS bundle (`0` runtime dependencies); `100,000` bars loaded in `~24–28 ms`, `10,000` sequential live ticks ingested in `~9–15 ms` (`npm run benchmark`); `31/31` automated tests passing across `6` suites (including 50× create/destroy lifecycle & multi-instance isolation).
+```
+Browser / Host App (Vanilla JS, TS, React, Vue, Mobile WebView)
+  └─ Public SDK API: createChart(container, options) -> ApexChartHandle
+       ├─ src/core/        Zero-DOM pure TypeScript (SeriesStore, TimeScale, PriceScale,
+       │                   ViewportManager, IntegrityTracker, RangeAnalyzer, compareRanges,
+       │                   decimateCandlesOhlc) — compiles with lib: ["ES2022"] only
+       ├─ src/renderer/    Two-layer DPR-aware native Canvas 2D renderer (rAF-coalesced)
+       ├─ src/interaction/ Pointer pan, cursor-anchored zoom, touch pinch, keyboard, crosshair
+       └─ src/feeds/       MarketFeedManager + TwelveDataAdapter + ReplayController + FaultAdapter
+                                  │
+                                  ▼ (HTTP / WS, ZERO API keys in browser)
+                     server/gateway.mjs (Node)
+                       - TWELVE_DATA_API_KEY strictly server-side
+                       - Single shared upstream Twelve Data WebSocket (10s heartbeats)
+                       - Symbol/TF allowlists, 20s TTL cache, 1.5s pacing, rate limit
+                                  │
+                                  ▼ (HTTPS / WSS)
+                     Official Twelve Data REST + WebSocket API
+```
 
-## Architecture, Docs & Examples
+---
 
-- [Competitive & Design Research](docs/RESEARCH.md)
-- [System Architecture](docs/ARCHITECTURE.md)
-- [Engineering Decisions (ADRs)](docs/DECISIONS.md)
-- [Product Specification](docs/PRODUCT.md)
-- [Design System](docs/DESIGN.md)
-- [Public API Reference](docs/API_REFERENCE.md)
-- [Analytical JSON Schema (`1.0.0`)](docs/ANALYTICS_SCHEMA.md)
-- [Flutter / Dart Portability Guide](docs/FLUTTER_PORTABILITY.md)
-- [Performance Benchmarks & Bundle Audit](docs/BENCHMARKS.md)
-- [Live Demo Script & Judging Q&A](docs/DEMO_AND_JUDGING.md)
-- [Progress Log](docs/PROGRESS.md)
-- Examples: `examples/vanilla-js/index.html`, `examples/typescript/basic.ts`, `examples/multi-instance/index.html`
+## Signature Differentiators
+
+1. **Data Integrity Lens + Deterministic Market Replay:** Honestly classifies gaps (`expected_closure`, `confirmed_missing`, `unknown_coverage`), tracks duplicate / out-of-order / historical correction events with a 5-question plain-English breakdown, and provides a zero-leakage timeline replay lab (`SIMULATED REPLAY`).
+2. **Intelligent Range Inspector + Comparative Range Intelligence (`Range A vs B`):** Deterministic return, max drawdown (with exact UTC peak/trough), unannualized realized volatility, coverage ratio, compatibility warnings, and versioned AI-agent JSON (`schemaVersion: "1.0.0"`) via `getRangeAnalysis()` and `compareRanges()`.
+3. **Adaptive OHLC-Preserving Viewport Decimation:** Preserves exact first `open`, highest `high`, lowest `low`, last `close`, and `volume` sum when zoomed out densely (`VISUAL AGG · Nx OHLC`), while keeping analytics strictly on raw underlying bars.
+4. **Interactive Developer Playground (`API Lab`):** Live multi-instance `createChart()` sandbox inside the terminal with real `UpdateReceipt` inspection and `destroy()` / recreate verification.
+
+---
 
 ## Quick Start
 
 ```bash
 npm install
-npm run typecheck:core   # Verifies src/core compiles with ES2022 only (zero DOM APIs)
-npm run typecheck        # Full workspace strict TypeScript check
-npm test                 # Run unit & lifecycle tests (Vitest)
-npm run benchmark        # Run reproducible 1k / 10k / 100k core benchmarks
-npm run dev              # Start Vite dev server
-npm run build            # Production build
+npm run typecheck:core   # Compiler-enforced zero-DOM check (ES2022 only)
+npm run typecheck        # Strict workspace TypeScript check
+npm test                 # 63/63 automated tests across 15 suites (Vitest)
+npm run build            # Production reference terminal build
+npm run build:sdk        # Standalone ESM + UMD + .d.ts SDK build
+npm run benchmark        # Reproducible 1k / 10k / 100k core scale benchmarks
 ```
 
-## Technical Constraints
+### Local Live Twelve Data Demonstration (2 Terminals)
+```bash
+# Terminal 1 — Secure server-side gateway (keeps TWELVE_DATA_API_KEY off the browser)
+TWELVE_DATA_API_KEY="<your-twelve-data-key>" npm run gateway
 
-- Zero third-party charting libraries and zero frontend frameworks.
-- Zero runtime dependencies in `src/core/`.
-- Pure TypeScript, vanilla HTML/CSS, and native Canvas 2D.
-- No API credentials in source code, commits, logs, or client bundles.
+# Terminal 2 — Reference terminal
+npm run dev
+# Open http://localhost:5173/?mode=live (or click "Connect Live" in the top bar)
+```
+
+---
+
+## Submission Package & Documentation
+
+| Deliverable | Location |
+| --- | --- |
+| Official Judging Compliance Matrix | [docs/JUDGING_MATRIX.md](docs/JUDGING_MATRIX.md) |
+| Live Demo Script (3-Min) & Technical Q&A | [docs/DEMO_AND_JUDGING.md](docs/DEMO_AND_JUDGING.md) |
+| Judge-Accessible Live Gateway Architecture | [docs/LIVE_DEMO_ARCHITECTURE.md](docs/LIVE_DEMO_ARCHITECTURE.md) |
+| Reproducible Benchmarks & Browser Telemetry | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
+| System Architecture & Engineering ADRs | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) |
+| Competitive & Design Research | [docs/RESEARCH.md](docs/RESEARCH.md) · [docs/DESIGN.md](docs/DESIGN.md) |
+| Public API Reference & Analytics JSON Schema | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) · [docs/ANALYTICS_SCHEMA.md](docs/ANALYTICS_SCHEMA.md) |
+| Flutter / Dart Portability Guide & Shared Fixtures | [docs/FLUTTER_PORTABILITY.md](docs/FLUTTER_PORTABILITY.md) · [tests/fixtures/portable-core-fixtures.json](tests/fixtures/portable-core-fixtures.json) |
+| Examples (Vanilla JS, TypeScript, Multi-Instance, Standalone SDK) | `examples/vanilla-js/`, `examples/typescript/`, `examples/multi-instance/`, `examples/sdk-standalone/` |
+| Full Engineering Progress Log | [docs/PROGRESS.md](docs/PROGRESS.md) |
+
+---
+
+## Security Boundaries & Known Limitations
+
+- **Zero credential exposure:** `TWELVE_DATA_API_KEY` is bound exclusively to `server/gateway.mjs`. Zero `VITE_` secret variables, zero credentials in client requests, bundles, source maps, or Git history.
+- **Public Vercel mode separation:** The public Vercel deployment intentionally runs explicitly labelled `SIMULATED STREAM` and `SIMULATED REPLAY` modes (no persistent WebSocket server on static edge, no unapproved public redistribution of licensed market data). Mode switching is always explicit — never silent.
+- **Provider semantics honesty:** Twelve Data live `price` events do not supply per-trade `sequenceId` or incremental tick volume (`day_volume` is cumulative daily volume and is never summed as per-tick volume). Duplicate detection uses fingerprint fallback and live volume reconciles via authoritative historical candles; `1s` history is disabled in live mode rather than fabricated from `1m` OHLC.
+- **Flutter/Dart execution:** Core portability is enforced by `tsc -p tsconfig.core.json` (zero DOM) and verified against language-agnostic JSON fixtures (`tests/fixtures/portable-core-fixtures.json`); `dart` SDK is not installed on the build VM, so Dart execution is not claimed.

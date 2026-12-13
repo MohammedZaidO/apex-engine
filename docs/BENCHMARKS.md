@@ -49,3 +49,21 @@ All measurements below are reproducible from this repository. Prior single-run d
 - **Instrumented Owned Resources:** `MarketFeedManager.getDiagnostics()` tracks `inFlightRequestCount`, `activeTimers.staleWatchdog`, and `activeTimers.reconnectTimer`. `ChartInteractionController` binds all DOM listeners via a single `AbortController`, `CanvasChartRenderer` cancels pending `rAF` IDs and disconnects `ResizeObserver`, and `MarketReplayController.destroy()` clears playback/recovery timers.
 - **Automated Verification:** `tests/api/lifecycle.test.ts` runs `50×` `createChart()` / `destroy()` cycles (`0` leftover DOM nodes, `0` global `window` leaks); `scripts/verify-sdk-consumer.mjs` runs `20×` cycles in real Chrome (`0` leftover children).
 - **Honest Limitation:** Passing lifecycle teardown tests verifies deterministic cleanup of APEX-owned DOM nodes, listeners, timers, observers, and `rAF` handles. It is **not** a mathematical proof of zero JS heap retention under arbitrary host-application closures or external GC timing; long-duration heap profiling (`performance.memory` / Chrome DevTools heap snapshots) should be run in host apps if multi-hour sessions are required.
+
+---
+
+## 5. Sustained 10-Minute Authenticated Twelve Data Live Session (Batch 12A)
+
+Measured directly in real Chrome (`2.00×` DPR) against `dist/` + `server/gateway.mjs` connected to live Twelve Data REST + WebSocket (`BTC/USD · Binance`, `scripts/sustained-live-session.mjs`):
+
+| Metric | Measured Result |
+| --- | --- |
+| Continuous Live Duration | **`615.8 s` (`10.26 minutes`)** |
+| Genuine Twelve Data Price Events | **`597` events** (`0.969 events/sec`, `subscribe-status: ok`) |
+| Sustained `rAF` Frame Intervals (`36,566` samples) | **`p50: 16.7 ms` (~60 FPS) · `p95: 16.7 ms` · `p99: 16.8 ms`** |
+| Live Canvas 2D Paint (`92` visible bars, `2×` DPR) | **`p50: 0.50 ms` · `p95: 1.80 ms` · `p99: 3.20 ms` · Last Ingest: `0.100 ms`** |
+| Live Interactions During Stream | Pan + Zoom (`PASS`), Crosshair (`PASS`), Range Selection (`PASS`), `1m→5m→1m` Switch (`PASS`) |
+| Controlled Upstream WS Drop (`SIGUSR2`) | `upstreamDropCount: 1` · `CONNECTED → RECONNECTING → CONNECTED` (`subscribe-status: ok` + backfill) |
+| JS Heap (`Performance.getMetrics`) | `1.54 MB → 3.90 MB` (`+2.36 MB` including 36,566-sample harness array; bounded) |
+| API Credits Consumed (10+ min stream + TF switch) | **`1` credit** (`609 → 608` left; 20s TTL cache + shared upstream WS) |
+| Security & Runtime Errors | **`0` secret leaks** (`11` browser requests) · **`0` console/page errors** |

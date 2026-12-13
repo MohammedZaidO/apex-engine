@@ -14,6 +14,9 @@ import crypto from 'node:crypto';
 const PORT = Number(process.env.APEX_GATEWAY_PORT || 8787);
 const HOST = process.env.APEX_GATEWAY_HOST || '127.0.0.1';
 const API_KEY = (process.env.TWELVE_DATA_API_KEY || '').trim();
+const JUDGE_TOKEN = (process.env.APEX_JUDGE_TOKEN || '').trim();
+const IDLE_SHUTDOWN_MS = Number(process.env.APEX_IDLE_SHUTDOWN_MS || 0);
+const RATE_LIMIT_MAX_PER_MIN = Number(process.env.APEX_RATE_LIMIT_PER_MIN || 30);
 
 const ALLOWED_SYMBOLS = new Set([
   'BTC/USD',
@@ -39,7 +42,28 @@ const HEARTBEAT_INTERVAL_MS = 10_000;
 const MAX_OUTPUTSIZE = 500;
 
 const historyCache = new Map();
+const ipRequestWindow = new Map();
 let lastUpstreamRestMs = 0;
+let lastActivityMs = Date.now();
+let upstreamDropCount = 0;
+let lastQuotaInfo = { creditsUsed: null, creditsLeft: null };
+
+function checkClientRateLimit(ip) {
+  const now = Date.now();
+  const list = (ipRequestWindow.get(ip) || []).filter((t) => now - t < 60_000);
+  if (list.length >= RATE_LIMIT_MAX_PER_MIN) return false;
+  list.push(now);
+  ipRequestWindow.set(ip, list);
+  return true;
+}
+
+function isAuthorizedJudgeRequest(req, reqUrl) {
+  if (!JUDGE_TOKEN) return true;
+  const auth = req.headers.authorization || '';
+  if (auth === `Bearer ${JUDGE_TOKEN}`) return true;
+  if (reqUrl.searchParams.get('token') === JUDGE_TOKEN) return true;
+  return false;
+}
 
 /** RFC 6455 unmasked text frame encoder for server -> browser messages. */
 function encodeWsTextFrame(text) {
@@ -370,6 +394,7 @@ async function handleHistoryRequest(reqUrl, res) {
         creditsLeft: upstreamRes.headers.get('api-credits-left'),
       },
     };
+    lastQuotaInfo = payload.quota;
     historyCache.set(cacheKey, { atMs: Date.now(), payload });
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -394,6 +419,8 @@ const server = http.createServer((req, res) => {
   }
 
   const reqUrl = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+  lastActivityMs = Date.now();
+
   if (req.method === 'GET' && reqUrl.pathname === '/api/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
@@ -401,13 +428,28 @@ const server = http.createServer((req, res) => {
         ok: true,
         provider: 'twelvedata',
         configured: Boolean(API_KEY),
+        judgeTokenRequired: Boolean(JUDGE_TOKEN),
         upstreamWsState: upstreamState,
+        upstreamDropCount,
         activeClients: clients.size,
         cachedEntries: historyCache.size,
+        lastQuota: lastQuotaInfo,
         allowedSymbols: Array.from(ALLOWED_SYMBOLS),
         supportedTimeframes: Object.keys(TIMEFRAME_TO_INTERVAL),
       }),
     );
+    return;
+  }
+
+  if (!isAuthorizedJudgeRequest(req, reqUrl)) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'error', message: 'Unauthorized' }));
+    return;
+  }
+
+  if (!checkClientRateLimit(req.socket.remoteAddress || 'local')) {
+    res.writeHead(429, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'error', message: 'Gateway rate limit exceeded' }));
     return;
   }
 
@@ -423,7 +465,12 @@ const server = http.createServer((req, res) => {
 server.on('upgrade', (req, socket) => {
   const origin = req.headers.origin;
   const reqUrl = new URL(req.url || '/', `http://${HOST}:${PORT}`);
-  if (reqUrl.pathname !== '/ws/quotes' || !isAllowedOrigin(origin) || !API_KEY) {
+  if (
+    reqUrl.pathname !== '/ws/quotes' ||
+    !isAllowedOrigin(origin) ||
+    !API_KEY ||
+    !isAuthorizedJudgeRequest(req, reqUrl)
+  ) {
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     socket.destroy();
     return;
@@ -505,8 +552,37 @@ function shutdown() {
   server.close(() => process.exit(0));
 }
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+// Controlled upstream drop hook (SIGUSR2 — not SIGUSR1 which Node reserves for inspector)
+process.on('SIGUSR2', () => {
+  if (upstreamWs) {
+    upstreamDropCount++;
+    try {
+      upstreamWs.close();
+    } catch {
+      // ignore
+    }
+  }
+});
+
+// Optional automatic idle shutdown for temporary judge-demo sessions
+const idleTimer =
+  IDLE_SHUTDOWN_MS > 0
+    ? setInterval(() => {
+        if (clients.size === 0 && Date.now() - lastActivityMs >= IDLE_SHUTDOWN_MS) {
+          console.log('[apex-gateway] Idle shutdown triggered.');
+          shutdown();
+        }
+      }, Math.min(30_000, Math.max(5_000, Math.floor(IDLE_SHUTDOWN_MS / 2))))
+    : null;
+
+process.on('SIGINT', () => {
+  if (idleTimer) clearInterval(idleTimer);
+  shutdown();
+});
+process.on('SIGTERM', () => {
+  if (idleTimer) clearInterval(idleTimer);
+  shutdown();
+});
 
 server.listen(PORT, HOST, () => {
   console.log(`[apex-gateway] Listening on http://${HOST}:${PORT} (configured=${Boolean(API_KEY)})`);
