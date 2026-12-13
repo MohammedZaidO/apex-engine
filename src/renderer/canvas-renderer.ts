@@ -1,3 +1,4 @@
+import { decimateCandlesOhlc } from '../core/index.ts';
 import type {
   Candle,
   ChartOptions,
@@ -379,7 +380,7 @@ export class CanvasChartRenderer {
     if (renderMode === 'line') {
       this.#drawLineSeries(ctx, frame, plotTop);
     } else {
-      this.#drawCandlesticks(ctx, frame, plotTop);
+      this.#drawCandlesticks(ctx, frame, plotTop, plotW);
     }
 
     // 6. Live Price Line
@@ -552,22 +553,33 @@ export class CanvasChartRenderer {
     ctx.restore();
   }
 
-  #drawCandlesticks(ctx: CanvasRenderingContext2D, frame: RenderFrameData, plotTop: number): void {
+  #drawCandlesticks(
+    ctx: CanvasRenderingContext2D,
+    frame: RenderFrameData,
+    plotTop: number,
+    plotW: number,
+  ): void {
     const { visibleCandles, visibleFromIndex, timeScale, priceScale, options } = frame;
     if (!priceScale || visibleCandles.length === 0) return;
 
-    const spacing =
+    const maxVisualCandles = Math.max(200, Math.floor(plotW * 0.85));
+    const dec = decimateCandlesOhlc(visibleCandles, maxVisualCandles);
+    const items = dec.buckets;
+
+    const baseSpacing =
       visibleCandles.length > 1
         ? Math.abs(timeScale.indexToX(visibleFromIndex + 1) - timeScale.indexToX(visibleFromIndex))
         : 10;
-    const bodyWidth = Math.max(1, Math.min(28, Math.floor(spacing * 0.72)));
+    const effectiveSpacing = baseSpacing * dec.factor;
+    const bodyWidth = Math.max(1, Math.min(28, Math.floor(effectiveSpacing * 0.72)));
     const halfBody = Math.floor(bodyWidth / 2);
 
     ctx.lineWidth = 1;
 
-    for (let i = 0; i < visibleCandles.length; i++) {
-      const c = visibleCandles[i]!;
-      const xCenter = Math.round(timeScale.indexToX(visibleFromIndex + i));
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
+      const c = item.candle;
+      const xCenter = Math.round(timeScale.indexToX(visibleFromIndex + item.sliceOffset));
       const yOpen = plotTop + priceScale.priceToY(c.open);
       const yClose = plotTop + priceScale.priceToY(c.close);
       const yHigh = plotTop + priceScale.priceToY(c.high);
@@ -594,6 +606,25 @@ export class CanvasChartRenderer {
       } else {
         ctx.fillRect(xCenter - halfBody, bodyTop, bodyWidth, bodyH);
       }
+    }
+
+    // Explicitly label visual OHLC aggregation when active so it is never confused with market timeframe
+    if (dec.decimated) {
+      const badge = `VISUAL AGG · ${dec.factor}x OHLC`;
+      ctx.save();
+      ctx.font = '600 10px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(badge).width + 12;
+      const bx = Math.max(8, plotW - tw - 8);
+      const by = plotTop + 8;
+      ctx.fillStyle = 'rgba(20, 25, 34, 0.88)';
+      ctx.fillRect(bx, by, tw, 18);
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.45)';
+      ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, 17);
+      ctx.fillStyle = '#2DD4BF';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badge, bx + 6, by + 9.5);
+      ctx.restore();
     }
   }
 
