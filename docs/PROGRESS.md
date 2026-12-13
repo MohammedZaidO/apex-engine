@@ -30,5 +30,7 @@
 - **Delivered:** Reproducible core benchmark suite (`scripts/benchmark.ts`, `npm run benchmark`) verified at 1k / 10k / 100k candles + 10k live tick bursts (`docs/BENCHMARKS.md`), GitHub Actions CI workflow (`.github/workflows/ci.yml`), zero-runtime-dependency & zero-secret audit.
 - **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 31/31 PASS (6 files), `build` PASS (20.62 kB gzipped JS), `benchmark` PASS (100k bars loaded in 27.68 ms, 10k live ticks in 13.44 ms).
 
-## Remaining Batches
-- **Batch 8:** Production deployment, live URL verification, screenshots, demo script, judging Q&A.
+## Batch 8 — Visual Polish, Demo Readiness & Final Verification (Completed)
+- **Delivered:** Visual inspection at desktop (`1440×900`) and mobile (`390×844`) — caught and fixed mobile right-axis horizontal overflow so all price labels render cleanly unclipped; authored `docs/DEMO_AND_JUDGING.md` (3-minute demo flow + judging Q&A); updated `README.md` with complete docs index and verified metrics; started live preview server for interactive verification.
+- **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 31/31 PASS (6 files), `build` PASS (20.62 kB gzipped JS / 2.15 kB gzipped CSS), `benchmark` PASS, desktop & mobile screenshots visually verified.
+- **Known Limitations / Next Step:** Official Twelve Data REST/WebSocket adapter remains cleanly decoupled in `src/feeds/` pending live API credentials/protocol specification. Public cloud deployment (e.g. Vercel/Netlify/GitHub Pages) awaits your choice of host/credentials.
