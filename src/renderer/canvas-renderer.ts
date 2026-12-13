@@ -4,6 +4,8 @@ import type {
   ChartOptions,
   EpochMs,
   GapInterval,
+  IndicatorConfig,
+  IndicatorPoint,
   TimeRange,
   Timeframe,
   ViewportDimensions,
@@ -31,6 +33,32 @@ export interface RangeOverlayState {
   readonly isDragging: boolean;
 }
 
+export type HighlightedAnnotationMetric = 'return' | 'drawdown' | 'high' | 'low' | null;
+
+export interface RangeAnnotationOverlay {
+  readonly startIndex: number;
+  readonly startOpen: number;
+  readonly endIndex: number;
+  readonly endClose: number;
+  readonly returnPct: number | null;
+  readonly highIndex: number | null;
+  readonly highPrice: number | null;
+  readonly lowIndex: number | null;
+  readonly lowPrice: number | null;
+  readonly drawdownPct: number | null;
+  readonly drawdownPeakIndex: number | null;
+  readonly drawdownPeakPrice: number | null;
+  readonly drawdownTroughIndex: number | null;
+  readonly drawdownTroughPrice: number | null;
+  readonly warningCount: number;
+}
+
+export interface IndicatorRenderSlice {
+  readonly config: IndicatorConfig;
+  readonly points: readonly IndicatorPoint[];
+  readonly latestValue: number | null;
+}
+
 export interface RenderFrameData {
   readonly options: ChartOptions;
   readonly timeframe: Timeframe;
@@ -44,8 +72,12 @@ export interface RenderFrameData {
   readonly getTimestampAt: (index: number) => EpochMs | null;
   readonly integrityLensVisible: boolean;
   readonly gaps: readonly GapInterval[];
+  readonly indicators: readonly IndicatorRenderSlice[];
   readonly crosshair: CrosshairRenderState | null;
   readonly rangeOverlay: RangeOverlayState | null;
+  readonly rangeAnnotations: RangeAnnotationOverlay | null;
+  readonly showRangeAnnotations: boolean;
+  readonly highlightedMetric: HighlightedAnnotationMetric;
   readonly emptyStateMessage: string | null;
 }
 
@@ -383,6 +415,11 @@ export class CanvasChartRenderer {
       this.#drawCandlesticks(ctx, frame, plotTop, plotW);
     }
 
+    // 5b. Native SMA / EMA Indicator Overlays
+    if (frame.indicators.length > 0) {
+      this.#drawIndicators(ctx, frame, plotTop, plotW);
+    }
+
     // 6. Live Price Line
     if (frame.latestCandle) {
       const liveY = Math.round(plotTop + frame.priceScale.priceToY(frame.latestCandle.close)) + 0.5;
@@ -680,6 +717,11 @@ export class CanvasChartRenderer {
         ctx.moveTo(Math.round(right) + 0.5, plotTop);
         ctx.lineTo(Math.round(right) + 0.5, plotBottom);
         ctx.stroke();
+
+        // 1b. Collision-aware contextual analytical annotations
+        if (frame.showRangeAnnotations && frame.rangeAnnotations && frame.priceScale && !frame.rangeOverlay.isDragging) {
+          this.#drawRangeAnnotations(ctx, frame, left, right, plotTop, plotBottom, plotW);
+        }
       }
     }
 
@@ -730,6 +772,273 @@ export class CanvasChartRenderer {
     }
 
     ctx.restore();
+  }
+
+  #drawIndicators(
+    ctx: CanvasRenderingContext2D,
+    frame: RenderFrameData,
+    plotTop: number,
+    plotW: number,
+  ): void {
+    const priceScale = frame.priceScale;
+    if (!priceScale) return;
+
+    for (let s = 0; s < frame.indicators.length; s++) {
+      const slice = frame.indicators[s]!;
+      const { config, points } = slice;
+      ctx.save();
+      ctx.strokeStyle = config.color;
+      ctx.lineWidth = 1.6;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < points.length; i++) {
+        const pt = points[i]!;
+        if (pt.value === null) {
+          started = false;
+          continue;
+        }
+        const x = frame.timeScale.indexToX(frame.visibleFromIndex + i);
+        const y = plotTop + priceScale.priceToY(pt.value);
+        if (!started || pt.breaksFromPrev) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Compact indicator legend pill below top-left OHLC strip
+    ctx.save();
+    ctx.font = '10.5px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    let cursorX = 12;
+    const legendY = plotTop + 34;
+    for (let s = 0; s < frame.indicators.length; s++) {
+      const slice = frame.indicators[s]!;
+      const name = slice.config.label ?? `${slice.config.type.toUpperCase()}(${slice.config.period})`;
+      const valStr =
+        slice.latestValue !== null ? slice.latestValue.toFixed(frame.pricePrecision) : 'warm-up';
+      const text = `${name} ${valStr}`;
+      const pillW = Math.ceil(ctx.measureText(text).width + 14);
+      if (cursorX + pillW > plotW - 8) break;
+
+      ctx.fillStyle = frame.options.theme.background;
+      ctx.globalAlpha = 0.86;
+      ctx.fillRect(cursorX, legendY - 9, pillW, 18);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = slice.config.color;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cursorX + 0.5, legendY - 8.5, pillW - 1, 17);
+      ctx.fillStyle = slice.config.color;
+      ctx.textAlign = 'left';
+      ctx.fillText(text, cursorX + 7, legendY + 0.5);
+      cursorX += pillW + 6;
+    }
+    ctx.restore();
+  }
+
+  #drawRangeAnnotations(
+    ctx: CanvasRenderingContext2D,
+    frame: RenderFrameData,
+    left: number,
+    right: number,
+    plotTop: number,
+    plotBottom: number,
+    plotW: number,
+  ): void {
+    const ann = frame.rangeAnnotations;
+    const priceScale = frame.priceScale;
+    if (!ann || !priceScale) return;
+
+    const { theme } = frame.options;
+    const prec = frame.pricePrecision;
+    const hl = frame.highlightedMetric;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, plotTop, plotW, plotBottom - plotTop);
+    ctx.clip();
+
+    const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const placePill = (
+      anchorX: number,
+      preferredY: number,
+      text: string,
+      borderColor: string,
+      textColor: string,
+      emphasized: boolean,
+    ): { x: number; y: number; w: number; h: number } => {
+      ctx.font = emphasized
+        ? 'bold 10.5px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+        : '10px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+      const w = Math.ceil(ctx.measureText(text).width + 12);
+      const h = 18;
+      const x = Math.max(4, Math.min(plotW - w - 4, Math.round(anchorX - w / 2)));
+      let y = Math.max(plotTop + 4, Math.min(plotBottom - h - 4, Math.round(preferredY)));
+
+      // Collision-aware vertical shifting
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const collides = placed.some(
+          (r) => !(x + w + 3 < r.x || x > r.x + r.w + 3 || y + h + 2 < r.y || y > r.y + r.h + 2),
+        );
+        if (!collides) break;
+        const delta = (attempt % 2 === 0 ? 1 : -1) * Math.ceil((attempt + 1) / 2) * (h + 4);
+        const cand = preferredY + delta;
+        if (cand >= plotTop + 4 && cand <= plotBottom - h - 4) {
+          y = Math.round(cand);
+        }
+      }
+
+      placed.push({ x, y, w, h });
+      ctx.save();
+      ctx.fillStyle = theme.background;
+      ctx.globalAlpha = emphasized ? 0.96 : 0.88;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = emphasized ? 1.8 : 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+      ctx.fillStyle = textColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
+      ctx.restore();
+      return { x, y, w, h };
+    };
+
+    const drawDot = (x: number, y: number, color: string, radius: number): void => {
+      if (x < -10 || x > plotW + 10 || y < plotTop - 10 || y > plotBottom + 10) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = theme.background;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // 1. Top Return + Warning summary badge centered in the selected window
+    if (ann.returnPct !== null) {
+      const sign = ann.returnPct >= 0 ? '+' : '';
+      const warnSuffix = ann.warningCount > 0 ? ` · !${ann.warningCount}` : '';
+      const retLabel = `${sign}${ann.returnPct.toFixed(2)}%${warnSuffix}`;
+      const retColor = ann.returnPct >= 0 ? theme.bullColor : theme.bearColor;
+      placePill(
+        (left + right) / 2,
+        plotTop + 6,
+        retLabel,
+        ann.warningCount > 0 && hl !== 'return' ? theme.warningColor : retColor,
+        retColor,
+        hl === 'return',
+      );
+    }
+
+    // 2. Max Drawdown peak-to-trough connector (exact analytics high->low basis)
+    if (
+      ann.drawdownPct !== null &&
+      ann.drawdownPct < 0 &&
+      ann.drawdownPeakIndex !== null &&
+      ann.drawdownPeakPrice !== null &&
+      ann.drawdownTroughIndex !== null &&
+      ann.drawdownTroughPrice !== null
+    ) {
+      const px = frame.timeScale.indexToX(ann.drawdownPeakIndex);
+      const py = plotTop + priceScale.priceToY(ann.drawdownPeakPrice);
+      const tx = frame.timeScale.indexToX(ann.drawdownTroughIndex);
+      const ty = plotTop + priceScale.priceToY(ann.drawdownTroughPrice);
+      const ddEmph = hl === 'drawdown';
+
+      ctx.save();
+      ctx.strokeStyle = theme.bearColor;
+      ctx.lineWidth = ddEmph ? 2.2 : 1.3;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.restore();
+
+      drawDot(px, py, theme.bearColor, ddEmph ? 4.5 : 3.2);
+      drawDot(tx, ty, theme.bearColor, ddEmph ? 4.5 : 3.2);
+      placePill(
+        (px + tx) / 2,
+        (py + ty) / 2 - 9,
+        `DD ${ann.drawdownPct.toFixed(2)}%`,
+        theme.bearColor,
+        theme.bearColor,
+        ddEmph,
+      );
+    }
+
+    // 3. Period High & Low markers
+    if (ann.highIndex !== null && ann.highPrice !== null) {
+      const hx = frame.timeScale.indexToX(ann.highIndex);
+      const hy = plotTop + priceScale.priceToY(ann.highPrice);
+      drawDot(hx, hy, theme.bullColor, hl === 'high' ? 4.5 : 3.2);
+      placePill(hx, hy - 24, `High ${ann.highPrice.toFixed(prec)}`, theme.bullColor, theme.bullColor, hl === 'high');
+    }
+    if (ann.lowIndex !== null && ann.lowPrice !== null) {
+      const lx = frame.timeScale.indexToX(ann.lowIndex);
+      const ly = plotTop + priceScale.priceToY(ann.lowPrice);
+      drawDot(lx, ly, theme.bearColor, hl === 'low' ? 4.5 : 3.2);
+      placePill(lx, ly + 8, `Low ${ann.lowPrice.toFixed(prec)}`, theme.bearColor, theme.bearColor, hl === 'low');
+    }
+
+    // 4. Start (Open) & End (Close) markers
+    const sx = frame.timeScale.indexToX(ann.startIndex);
+    const sy = plotTop + priceScale.priceToY(ann.startOpen);
+    const ex = frame.timeScale.indexToX(ann.endIndex);
+    const ey = plotTop + priceScale.priceToY(ann.endClose);
+    drawDot(sx, sy, theme.accentColor, hl === 'return' ? 4.5 : 3.2);
+    drawDot(ex, ey, theme.accentColor, hl === 'return' ? 4.5 : 3.2);
+    if (right - left >= 110) {
+      placePill(sx, sy - 22, `Start ${ann.startOpen.toFixed(prec)}`, theme.accentColor, theme.textPrimary, hl === 'return');
+      placePill(ex, ey - 22, `End ${ann.endClose.toFixed(prec)}`, theme.accentColor, theme.textPrimary, hl === 'return');
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Composites base + overlay Canvas layers with a crisp metadata footer into a PNG data URL.
+   */
+  compositeToPngDataUrl(footerText: string, backgroundColor: string, textColor: string): string | null {
+    if (this.#width <= 0 || this.#height <= 0) return null;
+    const footerH = 30;
+    const out = document.createElement('canvas');
+    out.width = Math.round(this.#width * this.#dpr);
+    out.height = Math.round((this.#height + footerH) * this.#dpr);
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(this.#baseCanvas, 0, 0);
+    ctx.drawImage(this.#overlayCanvas, 0, 0);
+
+    ctx.save();
+    ctx.scale(this.#dpr, this.#dpr);
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(0, this.#height, this.#width, footerH);
+    ctx.strokeStyle = 'rgba(128, 144, 164, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(0, this.#height + 0.5);
+    ctx.lineTo(this.#width, this.#height + 0.5);
+    ctx.stroke();
+    ctx.fillStyle = textColor;
+    ctx.font = '11px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(footerText, 12, this.#height + footerH / 2);
+    ctx.restore();
+
+    return out.toDataURL('image/png');
   }
 }
 

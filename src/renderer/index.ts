@@ -8,6 +8,9 @@ export {
 } from './canvas-renderer.ts';
 export type {
   CrosshairRenderState,
+  HighlightedAnnotationMetric,
+  IndicatorRenderSlice,
+  RangeAnnotationOverlay,
   RangeOverlayState,
   RenderFrameData,
 } from './canvas-renderer.ts';

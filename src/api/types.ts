@@ -9,6 +9,7 @@ import type {
   FeedConnectionState,
   HistoryLoadOptions,
   HistoryLoadReceipt,
+  IndicatorConfig,
   MarketUpdateEvent,
   PriceScaleMode,
   RangeAnalysisResult,
@@ -114,6 +115,27 @@ export interface AnalysisContextSnapshot {
   readonly limitations: readonly string[];
 }
 
+export type HighlightedAnnotationMetric = 'return' | 'drawdown' | 'high' | 'low' | null;
+
+export interface ExportPngOptions {
+  /** Explicit data-mode label rendered in the export footer (e.g. "SIMULATED STREAM", "SIMULATED REPLAY"). */
+  readonly dataModeLabel?: string;
+  /** Must remain false for licensed live feeds unless provider redistribution is explicitly authorized. */
+  readonly isLiveLicensedFeed?: boolean;
+  readonly allowLicensedLiveExport?: boolean;
+}
+
+export interface ChartSyncOptions {
+  readonly syncTimeRange?: boolean;
+  readonly syncCrosshair?: boolean;
+}
+
+export interface ChartSyncController {
+  isEnabled(): boolean;
+  setEnabled(enabled: boolean): void;
+  destroy(): void;
+}
+
 export interface ApexChartHandle {
   setSeries(descriptor: SeriesDescriptor): void;
   setHistory(candles: readonly Candle[], options?: HistoryLoadOptions): HistoryLoadReceipt;
@@ -130,6 +152,14 @@ export interface ApexChartHandle {
   setRangeSelectionMode(enabled: boolean): void;
   setSelectedRange(range: TimeRange | null): RangeAnalysisResult | null;
   getSelectedRange(): TimeRange | null;
+  setRangeAnnotationsVisible(visible: boolean): void;
+  setHighlightedMetric(metric: HighlightedAnnotationMetric): void;
+  addIndicator(config: Omit<IndicatorConfig, 'id'> & { readonly id?: string }): string;
+  removeIndicator(id: string): boolean;
+  getIndicators(): readonly IndicatorConfig[];
+  clearIndicators(): void;
+  setExternalCrosshair(timestampMs: EpochMs | null): void;
+  exportPng(options?: ExportPngOptions): string | null;
   setEmptyStateMessage(message: string | null): void;
   setTheme(theme: Partial<ChartOptions['theme']>): void;
   resize(width?: number, height?: number): void;

@@ -6,6 +6,7 @@ import {
   analyzeRange,
   buildBase100Curve,
   compareRanges,
+  computeIndicatorSeries,
 } from '../core/index.ts';
 import type {
   Base100Point,
@@ -17,6 +18,8 @@ import type {
   FeedConnectionState,
   HistoryLoadOptions,
   HistoryLoadReceipt,
+  IndicatorConfig,
+  IndicatorSeries,
   MarketUpdateEvent,
   PriceScaleMode,
   RangeAnalysisResult,
@@ -35,6 +38,9 @@ import {
 } from '../renderer/index.ts';
 import type {
   CrosshairRenderState,
+  HighlightedAnnotationMetric,
+  IndicatorRenderSlice,
+  RangeAnnotationOverlay,
   RangeOverlayState,
   RenderFrameData,
 } from '../renderer/index.ts';
@@ -47,6 +53,7 @@ import type {
   ChartEventMap,
   ChartEventType,
   DeepPartialChartOptions,
+  ExportPngOptions,
   Unsubscribe,
 } from './types.ts';
 
@@ -106,6 +113,13 @@ export function createChart(
   let gapsDirty = true;
   let lastIngestionMs = 0;
 
+  let showRangeAnnotations = true;
+  let highlightedMetric: HighlightedAnnotationMetric = null;
+  let indicatorConfigs: IndicatorConfig[] = [];
+  let cachedIndicatorSeries: IndicatorSeries[] = [];
+  let indicatorsDirty = true;
+  let indicatorSeq = 1;
+
   const listeners = new Map<ChartEventType, Set<ChartEventListener<ChartEventType>>>();
 
   function emit<K extends ChartEventType>(event: K, payload: ChartEventMap[K]): void {
@@ -131,6 +145,50 @@ export function createChart(
       nowMs: Date.now(),
     });
     cachedGaps = report.gaps;
+  }
+
+  function refreshIndicatorsIfNeeded(): void {
+    if (!indicatorsDirty) return;
+    indicatorsDirty = false;
+    if (indicatorConfigs.length === 0 || store.length === 0) {
+      cachedIndicatorSeries = [];
+      return;
+    }
+    const allCandles = store.getAllCandles();
+    cachedIndicatorSeries = indicatorConfigs.map((cfg) =>
+      computeIndicatorSeries(allCandles, cfg, options.timeframe),
+    );
+  }
+
+  function buildRangeAnnotations(overlay: RangeOverlayState | null): RangeAnnotationOverlay | null {
+    if (!overlay || overlay.isDragging || !selectedRange || store.length === 0) return null;
+    const analysis = computeRangeAnalysis(selectedRange);
+    const m = analysis.metrics;
+    if (m.observationCount === 0 || m.startOpen === null || m.endClose === null) return null;
+
+    const findIdx = (tsMs: EpochMs | null): number | null => {
+      if (tsMs === null) return null;
+      const idx = store.lowerBound(tsMs);
+      return idx >= 0 && idx < store.length ? idx : null;
+    };
+
+    return {
+      startIndex: overlay.fromIndex,
+      startOpen: m.startOpen,
+      endIndex: overlay.toIndex,
+      endClose: m.endClose,
+      returnPct: m.returnPct,
+      highIndex: findIdx(m.highPriceMs),
+      highPrice: m.highPrice,
+      lowIndex: findIdx(m.lowPriceMs),
+      lowPrice: m.lowPrice,
+      drawdownPct: m.maxDrawdownPct,
+      drawdownPeakIndex: findIdx(m.maxDrawdownPeakMs),
+      drawdownPeakPrice: m.maxDrawdownPeakPrice,
+      drawdownTroughIndex: findIdx(m.maxDrawdownTroughMs),
+      drawdownTroughPrice: m.maxDrawdownTroughPrice,
+      warningCount: analysis.qualityWarnings.length,
+    };
   }
 
   function buildRangeOverlay(): RangeOverlayState | null {
@@ -174,6 +232,34 @@ export function createChart(
     if (integrityLensVisible) {
       refreshGapsIfNeeded();
     }
+    if (indicatorConfigs.length > 0) {
+      refreshIndicatorsIfNeeded();
+    }
+
+    const indicatorSlices: IndicatorRenderSlice[] =
+      cachedIndicatorSeries.length > 0 && bounds
+        ? cachedIndicatorSeries.map((series) => {
+            const slicePts = series.points.slice(bounds.fromIndex, bounds.toIndex + 1);
+            let latestVal: number | null = null;
+            for (let i = series.points.length - 1; i >= 0; i--) {
+              if (series.points[i]!.value !== null) {
+                latestVal = series.points[i]!.value;
+                break;
+              }
+            }
+            return {
+              config: series.config,
+              points: slicePts,
+              latestValue: latestVal,
+            };
+          })
+        : [];
+
+    const rangeOverlay = buildRangeOverlay();
+    const rangeAnnotations =
+      showRangeAnnotations && rangeOverlay && !rangeOverlay.isDragging
+        ? buildRangeAnnotations(rangeOverlay)
+        : null;
 
     return {
       options,
@@ -188,8 +274,12 @@ export function createChart(
       getTimestampAt,
       integrityLensVisible,
       gaps: integrityLensVisible ? cachedGaps : [],
+      indicators: indicatorSlices,
       crosshair,
-      rangeOverlay: buildRangeOverlay(),
+      rangeOverlay,
+      rangeAnnotations,
+      showRangeAnnotations,
+      highlightedMetric,
       emptyStateMessage,
     };
   }
@@ -385,6 +475,7 @@ export function createChart(
         }
       }
       gapsDirty = true;
+      indicatorsDirty = true;
       renderer.markBaseDirty();
       renderer.markOverlayDirty();
     },
@@ -408,6 +499,7 @@ export function createChart(
         viewport.jumpToLive();
       }
       gapsDirty = true;
+      indicatorsDirty = true;
       renderer.markBaseDirty();
       renderer.markOverlayDirty();
       notifyVisibleRange();
@@ -484,6 +576,7 @@ export function createChart(
         outcome.barAdded
       ) {
         gapsDirty = true;
+      indicatorsDirty = true;
         renderer.markBaseDirty();
         renderer.markOverlayDirty();
         if (outcome.barAdded) {
@@ -499,6 +592,7 @@ export function createChart(
       options = { ...options, timeframe };
       store.setTimeframe(timeframe);
       gapsDirty = true;
+      indicatorsDirty = true;
       renderer.markBaseDirty();
       renderer.markOverlayDirty();
     },
@@ -581,6 +675,109 @@ export function createChart(
 
     getSelectedRange(): TimeRange | null {
       return selectedRange ? { ...selectedRange } : null;
+    },
+
+    setRangeAnnotationsVisible(visible: boolean): void {
+      if (!assertAlive()) return;
+      showRangeAnnotations = visible;
+      renderer.markOverlayDirty();
+    },
+
+    setHighlightedMetric(metric: HighlightedAnnotationMetric): void {
+      if (!assertAlive()) return;
+      if (highlightedMetric === metric) return;
+      highlightedMetric = metric;
+      renderer.markOverlayDirty();
+    },
+
+    addIndicator(config: Omit<IndicatorConfig, 'id'> & { readonly id?: string }): string {
+      if (!assertAlive()) return '';
+      const id = config.id ?? `${config.type}-${config.period}-${indicatorSeq++}`;
+      const next: IndicatorConfig = {
+        id,
+        type: config.type,
+        period: config.period,
+        color: config.color,
+        ...(config.label !== undefined ? { label: config.label } : {}),
+      };
+      indicatorConfigs = [...indicatorConfigs.filter((c) => c.id !== id), next];
+      indicatorsDirty = true;
+      renderer.markBaseDirty();
+      return id;
+    },
+
+    removeIndicator(id: string): boolean {
+      if (!assertAlive()) return false;
+      const before = indicatorConfigs.length;
+      indicatorConfigs = indicatorConfigs.filter((c) => c.id !== id);
+      if (indicatorConfigs.length !== before) {
+        indicatorsDirty = true;
+        renderer.markBaseDirty();
+        return true;
+      }
+      return false;
+    },
+
+    getIndicators(): readonly IndicatorConfig[] {
+      return indicatorConfigs.slice();
+    },
+
+    clearIndicators(): void {
+      if (!assertAlive()) return;
+      if (indicatorConfigs.length === 0) return;
+      indicatorConfigs = [];
+      cachedIndicatorSeries = [];
+      indicatorsDirty = true;
+      renderer.markBaseDirty();
+    },
+
+    setExternalCrosshair(timestampMs: EpochMs | null): void {
+      if (!assertAlive()) return;
+      if (timestampMs === null || store.length === 0) {
+        if (crosshair !== null) {
+          crosshair = null;
+          renderer.markOverlayDirty();
+        }
+        return;
+      }
+      const totalBars = store.length;
+      const timeScale = viewport.createTimeScale(totalBars);
+      const bounds = timeScale.getVisibleBarBounds(1);
+      const visibleCandles = bounds ? store.getVisibleSlice(bounds.fromIndex, bounds.toIndex) : [];
+      const priceScale = viewport.createPriceScale(visibleCandles);
+      const idx = Math.max(0, Math.min(totalBars - 1, store.lowerBound(timestampMs)));
+      const candle = store.getBarAt(idx);
+      if (!candle) return;
+      const x = timeScale.indexToX(idx);
+      const y = priceScale ? PLOT_PADDING_TOP_PX + priceScale.priceToY(candle.close) : PLOT_PADDING_TOP_PX + 20;
+      crosshair = {
+        x,
+        y,
+        index: idx,
+        timestampMs: candle.timestampMs,
+        price: candle.close,
+        candle,
+      };
+      renderer.markOverlayDirty();
+    },
+
+    exportPng(exportOpts: ExportPngOptions = {}): string | null {
+      if (!assertAlive()) return null;
+      if (exportOpts.isLiveLicensedFeed && !exportOpts.allowLicensedLiveExport) {
+        return null;
+      }
+      const modeLabel = exportOpts.dataModeLabel ?? 'SIMULATED';
+      let rangePart = '';
+      if (selectedRange) {
+        const analysis = computeRangeAnalysis(selectedRange);
+        const ret = analysis.metrics.returnPct;
+        const dd = analysis.metrics.maxDrawdownPct;
+        if (ret !== null) {
+          rangePart = ` · Period ${ret >= 0 ? '+' : ''}${ret.toFixed(2)}%${dd !== null ? ` · Max DD ${dd.toFixed(2)}%` : ''}`;
+        }
+      }
+      const footer = `APEX Engine · ${descriptor.symbol} · ${options.timeframe} · ${modeLabel}${rangePart}`;
+      return renderer.compositeToPngDataUrl(footer, options.theme.background, options.theme.textSecondary);
     },
 
     setEmptyStateMessage(message: string | null): void {
@@ -749,6 +946,7 @@ export function createChart(
       if (!assertAlive()) return;
       const dq = integrity.setConnectionState(state, Date.now());
       gapsDirty = true;
+      indicatorsDirty = true;
       emit('connectionStateChange', state);
       if (dq) {
         emit('dataQualityEvent', dq);

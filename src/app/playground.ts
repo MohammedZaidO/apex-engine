@@ -1,5 +1,5 @@
-import { createChart } from '../api/index.ts';
-import type { ApexChartHandle, Timeframe } from '../api/index.ts';
+import { createChart, createChartSyncController } from '../api/index.ts';
+import type { ApexChartHandle, ChartSyncController, Timeframe } from '../api/index.ts';
 import { SYNTHETIC_INSTRUMENTS, generateSyntheticHistory } from '../feeds/index.ts';
 
 const VANILLA_JS_SNIPPET = `import { createChart } from '@apex-engine/core/api';
@@ -59,6 +59,8 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
   let openState = false;
   let primaryChart: ApexChartHandle | null = null;
   let peerChart: ApexChartHandle | null = null;
+  let syncController: ChartSyncController | null = null;
+  let syncEnabled = true;
   let activeTf: Timeframe = '1m';
   let activeSnippet: 'js' | 'ts' = 'ts';
   let seq = 0;
@@ -69,10 +71,24 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
   const eth = SYNTHETIC_INSTRUMENTS[1]!;
 
   function destroyCharts(): void {
+    syncController?.destroy();
+    syncController = null;
     primaryChart?.destroy();
     primaryChart = null;
     peerChart?.destroy();
     peerChart = null;
+  }
+
+  function rebuildSync(): void {
+    syncController?.destroy();
+    syncController = null;
+    if (primaryChart && peerChart) {
+      syncController = createChartSyncController([primaryChart, peerChart], {
+        syncTimeRange: true,
+        syncCrosshair: true,
+      });
+      syncController.setEnabled(syncEnabled);
+    }
   }
 
   function logOutput(title: string, payload: unknown): void {
@@ -108,14 +124,15 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
     mount.innerHTML = '';
     peerChart = createChart(mount);
     peerChart.setSeries(eth.descriptor);
-    peerChart.setTimeframe('5m');
+    peerChart.setTimeframe(activeTf);
     const history = generateSyntheticHistory({
       instrument: eth,
-      timeframe: '5m',
-      barCount: 70,
+      timeframe: activeTf,
+      barCount: 90,
       endTimestampMs: Date.now(),
     });
-    peerChart.setHistory(history, { mode: 'replace', timeframe: '5m' });
+    peerChart.setHistory(history, { mode: 'replace', timeframe: activeTf });
+    rebuildSync();
   }
 
   function renderSnippet(): void {
@@ -183,7 +200,10 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
             <div id="pg-chart-primary" style="flex:1;min-height:260px;position:relative;"></div>
           </div>
           <div style="display:flex;flex-direction:column;border:1px solid #222933;border-radius:6px;overflow:hidden;background:#141922;">
-            <div style="padding:7px 10px;font-size:11px;color:#8B949E;border-bottom:1px solid #222933;background:#0F131A;">Instance B — Isolated Multi-Instance Peer (ETH/USD · 5m)</div>
+            <div style="padding:7px 10px;font-size:11px;color:#8B949E;border-bottom:1px solid #222933;background:#0F131A;display:flex;justify-content:space-between;align-items:center;">
+              <span>Instance B — Independent Peer (ETH/USD · independent price scale)</span>
+              <button type="button" id="pg-toggle-sync" class="apex-btn apex-btn-outline is-active" style="padding:2px 8px;font-size:10.5px;">Sync Instances: On</button>
+            </div>
             <div id="pg-chart-peer" style="flex:1;min-height:260px;position:relative;"></div>
           </div>
         </div>
@@ -212,10 +232,10 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;font-size:11px;color:#8B949E;">
             <div>
-              <strong style="color:#E6EDF3;">SDK &amp; Build (Release v1.0.0-rc2)</strong><br/>
+              <strong style="color:#E6EDF3;">SDK &amp; Build (Release v1.0.0-rc4)</strong><br/>
               Runtime dependencies: <code>0</code> · Core DOM deps: <code>0</code> (ES2022)<br/>
-              Standalone SDK: <code>21.08 kB</code> gz ESM / <code>17.89 kB</code> gz UMD<br/>
-              Automated suite: <code>67/67 PASS</code> (16 suites)
+              Standalone SDK: <code>27.47 kB</code> gz ESM / <code>23.53 kB</code> gz UMD<br/>
+              Automated suite: <code>79/79 PASS</code> (19 suites)
             </div>
             <div>
               <strong style="color:#E6EDF3;">Baseline Core Benchmarks (5-run median, Node 22)</strong><br/>
@@ -323,9 +343,25 @@ export function createDeveloperPlayground(hostEl: HTMLElement): PlaygroundContro
     });
     hostEl.querySelector('#pg-recreate')?.addEventListener('click', () => {
       mountPrimary();
+      rebuildSync();
       logOutput('destroy() + createChart() lifecycle', {
         status: 'recreated',
         peerInstanceUnaffected: peerChart?.getDataQuality().summary.observedBarCount ?? 0,
+      });
+    });
+    hostEl.querySelector('#pg-toggle-sync')?.addEventListener('click', () => {
+      syncEnabled = !syncEnabled;
+      syncController?.setEnabled(syncEnabled);
+      const btn = hostEl.querySelector<HTMLButtonElement>('#pg-toggle-sync');
+      if (btn) {
+        btn.textContent = syncEnabled ? 'Sync Instances: On' : 'Sync Instances: Off';
+        btn.classList.toggle('is-active', syncEnabled);
+      }
+      logOutput('createChartSyncController()', {
+        syncEnabled,
+        syncTimeRange: true,
+        syncCrosshair: true,
+        independentPriceScales: true,
       });
     });
     hostEl.querySelector('#pg-snip-ts')?.addEventListener('click', () => {
