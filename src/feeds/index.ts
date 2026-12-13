@@ -40,7 +40,7 @@ export {
 } from './synthetic-feed.ts';
 export type { SyntheticInstrument, SyntheticStreamHandlers } from './synthetic-feed.ts';
 export { MarketFeedManager, computeBackoffDelayMs } from './feed-manager.ts';
-export type { FeedManagerConfig } from './feed-manager.ts';
+export type { FeedManagerConfig, FeedManagerDiagnostics } from './feed-manager.ts';
 export { SyntheticFaultAdapter } from './fault-simulator.ts';
 export { MarketReplayController } from './replay-controller.ts';
 export type { ReplayFaultScenario, ReplaySpeed, ReplayState } from './replay-controller.ts';

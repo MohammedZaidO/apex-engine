@@ -16,6 +16,27 @@ export interface FeedManagerConfig {
   readonly maxReconnectAttempts?: number;
   readonly minHistoryRequestIntervalMs?: number;
   readonly historyLimit?: number;
+  readonly maxPendingLiveBuffer?: number;
+  readonly onBufferOverflow?: (info: { readonly droppedCount: number; readonly symbol: string }) => void;
+  readonly onRetryExhausted?: (info: { readonly attempts: number; readonly symbol: string }) => void;
+}
+
+export interface FeedManagerDiagnostics {
+  readonly connectionState: FeedConnectionState;
+  readonly activeSymbol: string | null;
+  readonly activeTimeframe: Timeframe;
+  readonly reconnectAttempts: number;
+  readonly retryExhausted: boolean;
+  readonly inFlightRequestCount: number;
+  readonly isLoadingHistory: boolean;
+  readonly isBackfilling: boolean;
+  readonly pendingBufferSize: number;
+  readonly pendingBufferOverflowCount: number;
+  readonly recoveryWatermarkMs: EpochMs | null;
+  readonly activeTimers: {
+    readonly staleWatchdog: boolean;
+    readonly reconnectTimer: boolean;
+  };
 }
 
 export function computeBackoffDelayMs(
@@ -32,6 +53,16 @@ export function computeBackoffDelayMs(
  * Orchestrates historical loading, live streaming, race-condition buffering,
  * request cancellation, bounded exponential reconnect backoff, backfill reconciliation,
  * stale-connection detection, and rate-limit pacing between any MarketFeedAdapter and ApexChartHandle.
+ *
+ * Authoritative Snapshot vs. Live-Tick Precedence:
+ * 1. Initial history (`setHistory({ mode: 'replace' })`) establishes the authoritative baseline.
+ * 2. Live events arriving while initial history is in flight are buffered and replayed strictly
+ *    AFTER `setHistory()`. If the buffer overflows (`maxPendingLiveBuffer`), overflow is recorded
+ *    and an authoritative backfill reconciliation is immediately scheduled rather than silently losing data.
+ * 3. Recovery watermark (`#lastBarTimestampMs`) advances ONLY on `accepted` or `corrected` UpdateReceipts —
+ *    never on `rejected`, `duplicate`, or `out_of_order` events.
+ * 4. Post-reconnect backfill emits `kind: 'correction'` bars which reconcile missed intervals and
+ *    authoritative OHLCV values while SeriesStore preserves `lastTickTimestampMs` on active candles.
  */
 export class MarketFeedManager {
   #chart: ApexChartHandle;
@@ -42,15 +73,21 @@ export class MarketFeedManager {
   #maxReconnectAttempts: number;
   #minHistoryRequestIntervalMs: number;
   #historyLimit: number;
+  #maxPendingLiveBuffer: number;
+  #onBufferOverflow: FeedManagerConfig['onBufferOverflow'];
+  #onRetryExhausted: FeedManagerConfig['onRetryExhausted'];
 
   #sessionToken = 0;
   #activeDescriptor: SeriesDescriptor | null = null;
   #activeTimeframe: Timeframe = '1m';
-  #abortController: AbortController | null = null;
+  #inFlightRequests = new Set<AbortController>();
   #unsubscribeStream: (() => void) | null = null;
 
   #isLoadingHistory = false;
+  #isBackfilling = false;
+  #backfillQueued = false;
   #pendingLiveBuffer: MarketUpdateEvent[] = [];
+  #pendingBufferOverflowCount = 0;
   #lastEventAtMs: EpochMs = 0;
   #lastBarTimestampMs: EpochMs | null = null;
   #lastHistoryRequestMs = 0;
@@ -58,6 +95,8 @@ export class MarketFeedManager {
   #staleTimer: ReturnType<typeof setInterval> | null = null;
   #reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   #reconnectAttempts = 0;
+  #retryExhausted = false;
+  #hasConnectedOnce = false;
   #connectionState: FeedConnectionState = 'disconnected';
   #destroyed = false;
 
@@ -74,6 +113,9 @@ export class MarketFeedManager {
     this.#maxReconnectAttempts = config.maxReconnectAttempts ?? 8;
     this.#minHistoryRequestIntervalMs = config.minHistoryRequestIntervalMs ?? 0;
     this.#historyLimit = config.historyLimit ?? 240;
+    this.#maxPendingLiveBuffer = Math.max(1, config.maxPendingLiveBuffer ?? 2_000);
+    this.#onBufferOverflow = config.onBufferOverflow;
+    this.#onRetryExhausted = config.onRetryExhausted;
   }
 
   get connectionState(): FeedConnectionState {
@@ -84,16 +126,46 @@ export class MarketFeedManager {
     return this.#reconnectAttempts;
   }
 
+  get activeSymbol(): string | null {
+    return this.#activeDescriptor?.symbol ?? null;
+  }
+
+  get activeTimeframe(): Timeframe {
+    return this.#activeTimeframe;
+  }
+
+  getDiagnostics(): FeedManagerDiagnostics {
+    return {
+      connectionState: this.#connectionState,
+      activeSymbol: this.#activeDescriptor?.symbol ?? null,
+      activeTimeframe: this.#activeTimeframe,
+      reconnectAttempts: this.#reconnectAttempts,
+      retryExhausted: this.#retryExhausted,
+      inFlightRequestCount: this.#inFlightRequests.size,
+      isLoadingHistory: this.#isLoadingHistory,
+      isBackfilling: this.#isBackfilling,
+      pendingBufferSize: this.#pendingLiveBuffer.length,
+      pendingBufferOverflowCount: this.#pendingBufferOverflowCount,
+      recoveryWatermarkMs: this.#lastBarTimestampMs,
+      activeTimers: {
+        staleWatchdog: this.#staleTimer !== null,
+        reconnectTimer: this.#reconnectTimer !== null,
+      },
+    };
+  }
+
   async connect(descriptor: SeriesDescriptor, timeframe: Timeframe): Promise<void> {
     if (this.#destroyed) return;
 
-    // Cancel any previous session, timers, or in-flight HTTP requests immediately
+    // Cancel every previous session, timer, and in-flight HTTP request (initial OR backfill)
     this.#teardownActiveSession();
     const token = ++this.#sessionToken;
     this.#activeDescriptor = descriptor;
     this.#activeTimeframe = timeframe;
     this.#reconnectAttempts = 0;
+    this.#retryExhausted = false;
     this.#pendingLiveBuffer = [];
+    this.#pendingBufferOverflowCount = 0;
     this.#isLoadingHistory = true;
 
     this.#chart.setSeries(descriptor);
@@ -103,14 +175,13 @@ export class MarketFeedManager {
     // 1. Start live subscription immediately; buffer updates while history is in flight
     this.#startSubscription(token, descriptor.symbol, timeframe);
 
-    // 2. Fetch historical bars with AbortSignal
-    const abort = new AbortController();
-    this.#abortController = abort;
+    // 2. Fetch historical bars with tracked AbortSignal
+    const abort = this.#trackRequest();
 
     try {
       if (this.#minHistoryRequestIntervalMs > 0) {
         await this.#respectRateLimit(abort.signal);
-        if (token !== this.#sessionToken || this.#destroyed) return;
+        if (token !== this.#sessionToken || this.#destroyed || abort.signal.aborted) return;
       }
 
       const history = await this.#adapter.fetchHistory({
@@ -132,10 +203,16 @@ export class MarketFeedManager {
 
       // 3. Replay buffered live updates that arrived during history fetch
       this.#isLoadingHistory = false;
+      const overflowed = this.#pendingBufferOverflowCount > 0;
       const buffered = this.#pendingLiveBuffer;
       this.#pendingLiveBuffer = [];
       for (let i = 0; i < buffered.length; i++) {
         this.#applyLiveEvent(buffered[i]!);
+      }
+
+      // If buffer overflowed during initial load, schedule authoritative backfill reconciliation
+      if (overflowed && this.#lastBarTimestampMs !== null) {
+        void this.#backfillAfterReconnect(token, descriptor.symbol, timeframe);
       }
 
       this.#startStaleWatchdog(token);
@@ -144,10 +221,18 @@ export class MarketFeedManager {
         return;
       }
       this.#isLoadingHistory = false;
+      // Cleanly detach orphaned live subscription so unanchored ticks do not stream onto an error state
+      if (this.#unsubscribeStream) {
+        this.#unsubscribeStream();
+        this.#unsubscribeStream = null;
+      }
+      this.#pendingLiveBuffer = [];
       this.#chart.setEmptyStateMessage(
         `Failed to load ${descriptor.symbol}: ${err instanceof Error ? err.message : 'Unknown error'}`,
       );
       this.#setConnectionState('disconnected');
+    } finally {
+      this.#inFlightRequests.delete(abort);
     }
   }
 
@@ -164,6 +249,12 @@ export class MarketFeedManager {
     this.#adapter.disconnect();
   }
 
+  #trackRequest(): AbortController {
+    const abort = new AbortController();
+    this.#inFlightRequests.add(abort);
+    return abort;
+  }
+
   #startSubscription(token: number, symbol: string, timeframe: Timeframe): void {
     this.#unsubscribeStream = this.#adapter.subscribe(symbol, timeframe, {
       onUpdate: (event) => {
@@ -173,10 +264,15 @@ export class MarketFeedManager {
           this.#setConnectionState('connected');
         }
         if (this.#isLoadingHistory) {
-          this.#pendingLiveBuffer.push(event);
-          if (this.#pendingLiveBuffer.length > 2_000) {
+          if (this.#pendingLiveBuffer.length >= this.#maxPendingLiveBuffer) {
             this.#pendingLiveBuffer.shift();
+            this.#pendingBufferOverflowCount++;
+            this.#onBufferOverflow?.({
+              droppedCount: this.#pendingBufferOverflowCount,
+              symbol,
+            });
           }
+          this.#pendingLiveBuffer.push(event);
           return;
         }
         this.#applyLiveEvent(event);
@@ -188,8 +284,11 @@ export class MarketFeedManager {
 
         if (state === 'connected') {
           this.#lastEventAtMs = Date.now();
-          const wasRecovering = prev === 'reconnecting' || prev === 'disconnected';
+          const wasRecovering =
+            this.#hasConnectedOnce && (prev === 'reconnecting' || prev === 'disconnected');
+          this.#hasConnectedOnce = true;
           this.#reconnectAttempts = 0;
+          this.#retryExhausted = false;
           if (this.#reconnectTimer !== null) {
             clearTimeout(this.#reconnectTimer);
             this.#reconnectTimer = null;
@@ -205,10 +304,14 @@ export class MarketFeedManager {
   }
 
   #applyLiveEvent(event: MarketUpdateEvent): void {
-    this.#chart.pushUpdate(event);
-    const ts = event.kind === 'tick' ? event.timestampMs : event.candle.timestampMs;
-    if (this.#lastBarTimestampMs === null || ts > this.#lastBarTimestampMs) {
-      this.#lastBarTimestampMs = ts;
+    const receipt = this.#chart.pushUpdate(event);
+    // Advance recovery watermark ONLY on genuinely accepted or corrected events;
+    // rejected, invalid, symbol-mismatched, duplicate, or out-of-order events MUST NOT corrupt it.
+    if (receipt.status === 'accepted' || receipt.status === 'corrected') {
+      const ts = event.kind === 'tick' ? event.timestampMs : event.candle.timestampMs;
+      if (Number.isFinite(ts) && (this.#lastBarTimestampMs === null || ts > this.#lastBarTimestampMs)) {
+        this.#lastBarTimestampMs = ts;
+      }
     }
   }
 
@@ -218,34 +321,67 @@ export class MarketFeedManager {
     timeframe: Timeframe,
   ): Promise<void> {
     if (this.#lastBarTimestampMs === null) return;
-    const abort = new AbortController();
+    if (this.#isBackfilling) {
+      // Prevent overlapping backfills; queue exactly one follow-up pass
+      this.#backfillQueued = true;
+      return;
+    }
+
+    this.#isBackfilling = true;
+    const abort = this.#trackRequest();
     const fromMs = this.#lastBarTimestampMs;
     const toMs = Date.now();
+
     try {
+      if (this.#minHistoryRequestIntervalMs > 0) {
+        await this.#respectRateLimit(abort.signal);
+        if (token !== this.#sessionToken || this.#destroyed || abort.signal.aborted) return;
+      }
+
       const bars: readonly Candle[] = await this.#adapter.fetchHistory({
         symbol,
         timeframe,
         range: { fromMs, toMs },
         signal: abort.signal,
       });
-      if (token !== this.#sessionToken || this.#destroyed) return;
+
+      if (token !== this.#sessionToken || this.#destroyed || abort.signal.aborted) return;
+
       for (let i = 0; i < bars.length; i++) {
-        this.#chart.pushUpdate({
+        const bar = bars[i]!;
+        const receipt = this.#chart.pushUpdate({
           kind: 'correction',
           symbol,
           timeframe,
-          candle: bars[i]!,
+          candle: bar,
         });
+        if (
+          (receipt.status === 'accepted' || receipt.status === 'corrected') &&
+          (this.#lastBarTimestampMs === null || bar.timestampMs > this.#lastBarTimestampMs)
+        ) {
+          this.#lastBarTimestampMs = bar.timestampMs;
+        }
       }
     } catch {
       // Backfill failure is non-fatal; gap remains honestly visible in Data Integrity Lens
+    } finally {
+      this.#inFlightRequests.delete(abort);
+      this.#isBackfilling = false;
+      if (this.#backfillQueued && token === this.#sessionToken && !this.#destroyed) {
+        this.#backfillQueued = false;
+        void this.#backfillAfterReconnect(token, symbol, timeframe);
+      }
     }
   }
 
   #scheduleReconnect(token: number, symbol: string, timeframe: Timeframe): void {
     if (this.#destroyed || token !== this.#sessionToken) return;
     if (this.#reconnectTimer !== null) return;
-    if (this.#reconnectAttempts >= this.#maxReconnectAttempts) return;
+    if (this.#reconnectAttempts >= this.#maxReconnectAttempts) {
+      this.#retryExhausted = true;
+      this.#onRetryExhausted?.({ attempts: this.#reconnectAttempts, symbol });
+      return;
+    }
 
     const delayMs = computeBackoffDelayMs(
       this.#reconnectAttempts,
@@ -309,10 +445,11 @@ export class MarketFeedManager {
   }
 
   #teardownActiveSession(): void {
-    if (this.#abortController) {
-      this.#abortController.abort();
-      this.#abortController = null;
+    for (const ctrl of this.#inFlightRequests) {
+      ctrl.abort();
     }
+    this.#inFlightRequests.clear();
+
     if (this.#unsubscribeStream) {
       this.#unsubscribeStream();
       this.#unsubscribeStream = null;
@@ -326,15 +463,12 @@ export class MarketFeedManager {
       this.#reconnectTimer = null;
     }
     this.#isLoadingHistory = false;
+    this.#isBackfilling = false;
+    this.#backfillQueued = false;
     this.#pendingLiveBuffer = [];
+    this.#pendingBufferOverflowCount = 0;
+    this.#lastBarTimestampMs = null;
+    this.#hasConnectedOnce = false;
     this.#activeDescriptor = null;
-  }
-
-  get activeSymbol(): string | null {
-    return this.#activeDescriptor?.symbol ?? null;
-  }
-
-  get activeTimeframe(): Timeframe {
-    return this.#activeTimeframe;
   }
 }
