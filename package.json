@@ -11,7 +11,8 @@
     "typecheck:core": "tsc -p tsconfig.core.json --noEmit",
     "typecheck": "npm run typecheck:core && tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "benchmark": "node --experimental-strip-types scripts/benchmark.ts"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

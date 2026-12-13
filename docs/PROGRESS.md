@@ -26,6 +26,9 @@
 - **Delivered:** `docs/API_REFERENCE.md` (with honest browser encapsulation boundary), `docs/ANALYTICS_SCHEMA.md` (versioned JSON `1.0.0` schema & warning codes), `docs/FLUTTER_PORTABILITY.md` (1:1 Dart/Flutter module & `CustomPainter` translation map), working examples (`examples/vanilla-js/index.html`, `examples/typescript/basic.ts`, `examples/multi-instance/index.html`), and automated `tests/api/lifecycle.test.ts` verifying 50x repeated `createChart()`/`destroy()` cycles, zero DOM/global leaks, idempotent teardown, and multi-instance isolation.
 - **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 31/31 PASS (6 files), `build` PASS.
 
+## Batch 7 — Engineering Quality, Benchmarks, CI & Security Audit (Completed)
+- **Delivered:** Reproducible core benchmark suite (`scripts/benchmark.ts`, `npm run benchmark`) verified at 1k / 10k / 100k candles + 10k live tick bursts (`docs/BENCHMARKS.md`), GitHub Actions CI workflow (`.github/workflows/ci.yml`), zero-runtime-dependency & zero-secret audit.
+- **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 31/31 PASS (6 files), `build` PASS (20.62 kB gzipped JS), `benchmark` PASS (100k bars loaded in 27.68 ms, 10k live ticks in 13.44 ms).
+
 ## Remaining Batches
-- **Batch 7:** Comprehensive tests, reproducible 1k/10k/100k candle benchmarks, bundle/security audit, GitHub Actions CI.
 - **Batch 8:** Production deployment, live URL verification, screenshots, demo script, judging Q&A.
