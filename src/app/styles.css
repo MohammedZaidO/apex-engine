@@ -384,6 +384,56 @@ select:focus-visible,
   margin-bottom: 3px;
 }
 
+.apex-event-item.is-clickable {
+  cursor: pointer;
+}
+
+.apex-event-item.is-clickable:hover {
+  border-color: var(--apex-accent-teal);
+}
+
+.apex-event-item.sev-warning {
+  border-left: 2px solid var(--apex-warn);
+}
+
+.apex-event-item.sev-error {
+  border-left: 2px solid var(--apex-bear);
+}
+
+.apex-event-item.sev-info {
+  border-left: 2px solid var(--apex-accent-teal);
+}
+
+.apex-sim-lab {
+  margin-top: 14px;
+  padding: 10px;
+  border: 1px dashed rgba(245, 158, 11, 0.4);
+  border-radius: 4px;
+  background-color: rgba(245, 158, 11, 0.04);
+}
+
+.apex-sim-lab-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.apex-json-preview {
+  margin-top: 10px;
+  padding: 8px;
+  max-height: 180px;
+  overflow: auto;
+  background-color: var(--apex-bg-canvas);
+  border: 1px solid var(--apex-border);
+  border-radius: 4px;
+  font-family: var(--apex-font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--apex-text-secondary);
+  white-space: pre;
+}
+
 /* Status Bar */
 .apex-statusbar {
   display: flex;

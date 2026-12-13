@@ -18,8 +18,11 @@
 - **Delivered:** `MarketFeedManager` (history/live race-condition buffering & replay, `AbortController` + monotonic session token request cancellation, bounded exponential reconnect backoff, post-reconnect backfill reconciliation, stale-connection watchdog, rate-limit pacing, full teardown), `SyntheticFaultAdapter` (clearly labelled deterministic synthetic stream with genuine duplicate, out-of-order, historical correction, disconnect/recover, and stale-stream fault injection). Official Twelve Data protocol remains cleanly decoupled until live credentials/spec are provided.
 - **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 29/29 PASS (5 files), `build` PASS.
 
+## Batch 5 — Two Signature Innovations (Completed)
+- **Delivered:** Integrated **Data Integrity Lens** (visual gap bands on Canvas, click-to-focus gap list, reverse-chronological event timeline, genuine Fault Simulation Lab injecting duplicate/out-of-order/correction/disconnect+backfill/stale-stream faults through the real engine pipeline) and **Intelligent Range Inspector** (Shift+Drag / toggle / Analyze Visible Viewport, return, max drawdown with peak & trough UTC timestamps, unannualized log-return realized volatility, high/low, coverage %, quality warning pills, expandable versioned JSON v1.0.0 preview & Copy AI-Agent JSON).
+- **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 29/29 PASS, `build` PASS (20.62 kB gzipped JS).
+
 ## Remaining Batches
-- **Batch 5:** Data Integrity Lens (visual bands, event timeline, simulation lab) & Intelligent Range Inspector (interactive selection, JSON copy/export for AI agents).
 - **Batch 6:** DX examples (vanilla JS, TS, embeddable, multi-instance), developer playground, API reference, JSON schema doc, Flutter portability guide, `destroy()` leak audit.
 - **Batch 7:** Comprehensive tests, reproducible 1k/10k/100k candle benchmarks, bundle/security audit, GitHub Actions CI.
 - **Batch 8:** Production deployment, live URL verification, screenshots, demo script, judging Q&A.

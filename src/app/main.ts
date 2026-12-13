@@ -10,7 +10,11 @@ import type {
   SeriesRenderMode,
   Timeframe,
 } from '../api/index.ts';
-import { SYNTHETIC_INSTRUMENTS, SyntheticMarketFeed } from '../feeds/index.ts';
+import {
+  MarketFeedManager,
+  SYNTHETIC_INSTRUMENTS,
+  SyntheticFaultAdapter,
+} from '../feeds/index.ts';
 import type { SyntheticInstrument } from '../feeds/index.ts';
 
 const TIMEFRAMES: readonly Timeframe[] = ['1s', '1m', '5m', '15m', '1h'];
@@ -23,6 +27,13 @@ function formatUtcTime(ms: number | null): string {
 function fmtNum(val: number | null, digits = 2, suffix = ''): string {
   if (val === null || !Number.isFinite(val)) return '—';
   return `${val.toFixed(digits)}${suffix}`;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 }
 
 function mountTerminal(root: HTMLElement): void {
@@ -39,7 +50,7 @@ function mountTerminal(root: HTMLElement): void {
             <span id="apex-live-price" class="apex-price-value">—</span>
             <span id="apex-live-delta" class="apex-price-delta">—</span>
           </div>
-          <span class="apex-sim-badge" title="Deterministic simulated stream until official live feed credentials are connected">
+          <span class="apex-sim-badge" title="Deterministic simulated stream until official Twelve Data credentials are connected">
             SIMULATED STREAM
           </span>
         </div>
@@ -103,7 +114,7 @@ function mountTerminal(root: HTMLElement): void {
           <span id="status-coverage">COV: —</span>
           <span id="status-anomalies">DUP 0 · OOO 0 · CORR 0</span>
         </div>
-        <span class="apex-shortcuts-hint">Drag: Pan &middot; Wheel: Zoom &middot; Shift+Drag: Range &middot; End: Live</span>
+        <span class="apex-shortcuts-hint">Drag: Pan &middot; Wheel: Zoom &middot; Shift+Drag: Range &middot; I: Integrity &middot; R: Range &middot; End: Live</span>
       </footer>
     </div>
   `;
@@ -142,9 +153,8 @@ function mountTerminal(root: HTMLElement): void {
   let rangeModeEnabled = false;
   let activeTab: 'range' | 'integrity' = 'range';
   let latestAnalysis: RangeAnalysisResult | null = null;
-  let firstBarOpen = activeInstrument.basePrice;
-  let feed: SyntheticMarketFeed | null = null;
-  let stopFeed: (() => void) | null = null;
+  let showJsonPreview = false;
+  let referenceOpen = activeInstrument.basePrice;
 
   for (const inst of SYNTHETIC_INSTRUMENTS) {
     const opt = document.createElement('option');
@@ -167,6 +177,14 @@ function mountTerminal(root: HTMLElement): void {
     renderMode: 'candlestick',
   });
 
+  const faultAdapter = new SyntheticFaultAdapter(1_000);
+  const feedManager = new MarketFeedManager(chart, faultAdapter, {
+    staleThresholdMs: 4_500,
+    baseReconnectDelayMs: 1_200,
+    maxReconnectDelayMs: 10_000,
+    historyLimit: 240,
+  });
+
   function updateOhlcStrip(candle: Candle | null): void {
     const p = activeInstrument.descriptor.pricePrecision ?? 2;
     if (!candle) {
@@ -187,8 +205,8 @@ function mountTerminal(root: HTMLElement): void {
   function updateLivePrice(price: number): void {
     const p = activeInstrument.descriptor.pricePrecision ?? 2;
     livePriceEl.textContent = price.toFixed(p);
-    const delta = price - firstBarOpen;
-    const pct = firstBarOpen !== 0 ? (delta / Math.abs(firstBarOpen)) * 100 : 0;
+    const delta = price - referenceOpen;
+    const pct = referenceOpen !== 0 ? (delta / Math.abs(referenceOpen)) * 100 : 0;
     const sign = delta >= 0 ? '+' : '';
     liveDeltaEl.textContent = `${sign}${delta.toFixed(p)} (${sign}${pct.toFixed(2)}%)`;
     liveDeltaEl.className = `apex-price-delta ${delta >= 0 ? 'is-up' : 'is-down'}`;
@@ -205,144 +223,215 @@ function mountTerminal(root: HTMLElement): void {
     statusAnomalies.textContent = `DUP ${report.summary.duplicateCount} · OOO ${report.summary.outOfOrderCount} · CORR ${report.summary.correctionCount}`;
   }
 
+  function renderRangeTab(): void {
+    if (!latestAnalysis) {
+      inspectorBody.innerHTML = `
+        <h2 class="apex-section-title">Intelligent Range Inspector</h2>
+        <p class="apex-muted-note">
+          Hold <strong>Shift + Drag</strong> on the chart (or toggle Range Inspector mode) to select any time window and compute deterministic return, max drawdown, realized volatility, and data coverage.
+        </p>
+        <div class="apex-actions-row">
+          <button type="button" id="apex-analyze-visible" class="apex-btn apex-btn-outline">Analyze Visible Viewport</button>
+        </div>
+      `;
+      inspectorBody.querySelector('#apex-analyze-visible')?.addEventListener('click', () => {
+        const vr = chart.getVisibleRange();
+        if (vr) {
+          chart.setSelectedRange({ fromMs: vr.fromMs, toMs: vr.toMs });
+        }
+      });
+      return;
+    }
+
+    const m = latestAnalysis.metrics;
+    const p = activeInstrument.descriptor.pricePrecision ?? 2;
+    const retClass = m.returnPct !== null ? (m.returnPct >= 0 ? 'is-up' : 'is-down') : '';
+    const warningsHtml =
+      latestAnalysis.qualityWarnings.length > 0
+        ? latestAnalysis.qualityWarnings.map((w) => `<span class="apex-warning-pill">${w}</span>`).join('')
+        : '<span class="apex-muted-note">No data-quality warnings in selected window.</span>';
+
+    const jsonText = JSON.stringify(latestAnalysis, null, 2);
+
+    inspectorBody.innerHTML = `
+      <h2 class="apex-section-title">${escapeHtml(latestAnalysis.symbol)} · ${latestAnalysis.timeframe} (v${latestAnalysis.schemaVersion})</h2>
+      <div class="apex-kv-grid">
+        <span class="apex-kv-label">Return</span>
+        <span class="apex-kv-val ${retClass}">${fmtNum(m.returnPct, 2, '%')} (${fmtNum(m.returnAbsolute, p)})</span>
+        <span class="apex-kv-label">Max Drawdown</span>
+        <span class="apex-kv-val is-down">${fmtNum(m.maxDrawdownPct, 2, '%')}</span>
+        <span class="apex-kv-label">DD Peak</span>
+        <span class="apex-kv-val">${formatUtcTime(m.maxDrawdownPeakMs).slice(11, 19)}</span>
+        <span class="apex-kv-label">DD Trough</span>
+        <span class="apex-kv-val">${formatUtcTime(m.maxDrawdownTroughMs).slice(11, 19)}</span>
+        <span class="apex-kv-label">Realized Vol / Bar</span>
+        <span class="apex-kv-val">${fmtNum(m.realizedVolatilityPct, 3, '%')}</span>
+        <span class="apex-kv-label">High / Low</span>
+        <span class="apex-kv-val">${fmtNum(m.highPrice, p)} / ${fmtNum(m.lowPrice, p)}</span>
+        <span class="apex-kv-label">Observations</span>
+        <span class="apex-kv-val">${m.observationCount}${m.expectedObservationCount !== null ? ` / ${m.expectedObservationCount}` : ''}</span>
+        <span class="apex-kv-label">Coverage</span>
+        <span class="apex-kv-val">${m.coverageRatio !== null ? `${(m.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
+        <span class="apex-kv-label">Total Volume</span>
+        <span class="apex-kv-val">${m.totalVolume !== null ? Math.round(m.totalVolume).toLocaleString() : '—'}</span>
+      </div>
+      <p class="apex-muted-note">
+        ${formatUtcTime(latestAnalysis.effectiveRange?.fromMs ?? null)} &rarr; ${formatUtcTime(latestAnalysis.effectiveRange?.toMs ?? null)}<br/>
+        Methodology: sample stddev of log returns (unannualized), peak-to-trough drawdown. Descriptive only — no forecasts.
+      </p>
+      <div>${warningsHtml}</div>
+      <div class="apex-actions-row">
+        <button type="button" id="apex-copy-json" class="apex-btn apex-btn-outline">Copy AI-Agent JSON</button>
+        <button type="button" id="apex-toggle-json" class="apex-btn">${showJsonPreview ? 'Hide JSON' : 'Inspect JSON'}</button>
+        <button type="button" id="apex-clear-range" class="apex-btn">Clear</button>
+      </div>
+      ${showJsonPreview ? `<pre class="apex-json-preview">${escapeHtml(jsonText)}</pre>` : ''}
+    `;
+
+    inspectorBody.querySelector('#apex-copy-json')?.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(jsonText);
+      const copyBtn = inspectorBody.querySelector<HTMLButtonElement>('#apex-copy-json');
+      if (copyBtn) {
+        copyBtn.textContent = 'Copied JSON';
+        setTimeout(() => {
+          copyBtn.textContent = 'Copy AI-Agent JSON';
+        }, 1500);
+      }
+    });
+    inspectorBody.querySelector('#apex-toggle-json')?.addEventListener('click', () => {
+      showJsonPreview = !showJsonPreview;
+      renderInspector();
+    });
+    inspectorBody.querySelector('#apex-clear-range')?.addEventListener('click', () => {
+      chart.setSelectedRange(null);
+    });
+  }
+
+  function renderIntegrityTab(): void {
+    const report = chart.getDataQuality();
+    const s = report.summary;
+
+    const gapsHtml =
+      report.gaps.length > 0
+        ? report.gaps
+            .map(
+              (g, idx) => `
+            <li class="apex-event-item is-clickable sev-${g.classification === 'confirmed_missing' ? 'warning' : 'info'}" data-gap-idx="${idx}" title="Click to focus this gap on chart">
+              <div class="apex-event-meta">
+                <span>${g.classification.toUpperCase()}</span>
+                <span>${g.missingBarCount} bars</span>
+              </div>
+              <div>${formatUtcTime(g.range.fromMs)}</div>
+            </li>`,
+            )
+            .join('')
+        : '<li class="apex-muted-note">No bar gaps detected in current series.</li>';
+
+    const recentEvents = [...report.events].reverse().slice(0, 12);
+    const eventsHtml =
+      recentEvents.length > 0
+        ? recentEvents
+            .map(
+              (ev) => `
+            <li class="apex-event-item sev-${ev.severity}">
+              <div class="apex-event-meta">
+                <span>${ev.kind.toUpperCase()}</span>
+                <span>${formatUtcTime(ev.detectedAtMs).slice(11, 19)}</span>
+              </div>
+              <div>${escapeHtml(ev.message)}</div>
+            </li>`,
+            )
+            .join('')
+        : '<li class="apex-muted-note">No stream anomalies recorded yet. Use the Simulation Lab below to test real engine recovery.</li>';
+
+    inspectorBody.innerHTML = `
+      <h2 class="apex-section-title">Data Integrity Lens</h2>
+      <div class="apex-kv-grid">
+        <span class="apex-kv-label">Feed State</span>
+        <span class="apex-kv-val">${report.connectionState.toUpperCase()}</span>
+        <span class="apex-kv-label">Observed Bars</span>
+        <span class="apex-kv-val">${s.observedBarCount}</span>
+        <span class="apex-kv-label">Coverage</span>
+        <span class="apex-kv-val">${s.coverageRatio !== null ? `${(s.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
+        <span class="apex-kv-label">Confirmed Missing</span>
+        <span class="apex-kv-val ${s.confirmedMissingBarCount > 0 ? 'is-warn' : ''}">${s.confirmedMissingBarCount}</span>
+        <span class="apex-kv-label">Unknown Coverage</span>
+        <span class="apex-kv-val">${s.unknownCoverageBarCount}</span>
+        <span class="apex-kv-label">Dup / OOO / Corr</span>
+        <span class="apex-kv-val">${s.duplicateCount} / ${s.outOfOrderCount} / ${s.correctionCount}</span>
+      </div>
+
+      <div class="apex-sim-lab">
+        <h3 class="apex-section-title" style="color: var(--apex-warn); margin-bottom: 4px;">Fault Simulation Lab</h3>
+        <p class="apex-muted-note" style="margin: 0;">Inject real faults into the live engine pipeline to verify reconciliation &amp; recovery:</p>
+        <div class="apex-sim-lab-grid">
+          <button type="button" id="sim-dup" class="apex-btn apex-btn-outline">Inject Duplicate</button>
+          <button type="button" id="sim-ooo" class="apex-btn apex-btn-outline">Inject Out-of-Order</button>
+          <button type="button" id="sim-corr" class="apex-btn apex-btn-outline">Inject Correction</button>
+          <button type="button" id="sim-disc" class="apex-btn apex-btn-outline">Disconnect + Backfill</button>
+          <button type="button" id="sim-stale" class="apex-btn apex-btn-outline" style="grid-column: span 2;">Simulate Stale Stream (5s)</button>
+        </div>
+      </div>
+
+      <h3 class="apex-section-title" style="margin-top:12px;">Detected Gaps (Click to Inspect)</h3>
+      <ul class="apex-event-list">${gapsHtml}</ul>
+
+      <h3 class="apex-section-title" style="margin-top:12px;">Event Timeline</h3>
+      <ul class="apex-event-list">${eventsHtml}</ul>
+    `;
+
+    // Focus gap on click
+    for (const el of Array.from(inspectorBody.querySelectorAll<HTMLElement>('[data-gap-idx]'))) {
+      el.addEventListener('click', () => {
+        const idx = Number(el.dataset['gapIdx']);
+        const gap = report.gaps[idx];
+        if (!gap) return;
+        const pad = Math.max(60_000 * 15, (gap.range.toMs - gap.range.fromMs) * 6);
+        chart.setVisibleRange({
+          fromMs: Math.max(0, gap.range.fromMs - pad),
+          toMs: gap.range.toMs + pad,
+        });
+      });
+    }
+
+    inspectorBody.querySelector('#sim-dup')?.addEventListener('click', () => {
+      faultAdapter.injectDuplicateTick();
+    });
+    inspectorBody.querySelector('#sim-ooo')?.addEventListener('click', () => {
+      faultAdapter.injectOutOfOrderTick();
+    });
+    inspectorBody.querySelector('#sim-corr')?.addEventListener('click', () => {
+      faultAdapter.injectHistoricalCorrection();
+    });
+    inspectorBody.querySelector('#sim-disc')?.addEventListener('click', () => {
+      faultAdapter.injectDisconnect();
+    });
+    inspectorBody.querySelector('#sim-stale')?.addEventListener('click', () => {
+      faultAdapter.injectStaleFeed(6_000);
+    });
+  }
+
   function renderInspector(): void {
     if (inspectorEl.hidden) return;
     tabRangeBtn.classList.toggle('is-active', activeTab === 'range');
     tabIntegrityBtn.classList.toggle('is-active', activeTab === 'integrity');
-
     if (activeTab === 'range') {
-      if (!latestAnalysis) {
-        inspectorBody.innerHTML = `
-          <h2 class="apex-section-title">Intelligent Range Inspector</h2>
-          <p class="apex-muted-note">
-            Hold <strong>Shift + Drag</strong> on the chart (or enable Range Inspector mode) to select any time interval and compute deterministic return, max drawdown, realized volatility, and coverage.
-          </p>
-        `;
-        return;
-      }
-      const m = latestAnalysis.metrics;
-      const p = activeInstrument.descriptor.pricePrecision ?? 2;
-      const retClass = m.returnPct !== null ? (m.returnPct >= 0 ? 'is-up' : 'is-down') : '';
-      const warningsHtml =
-        latestAnalysis.qualityWarnings.length > 0
-          ? latestAnalysis.qualityWarnings.map((w) => `<span class="apex-warning-pill">${w}</span>`).join('')
-          : '<span class="apex-muted-note">No data-quality warnings in selected window.</span>';
-
-      inspectorBody.innerHTML = `
-        <h2 class="apex-section-title">${latestAnalysis.symbol} · ${latestAnalysis.timeframe} (v${latestAnalysis.schemaVersion})</h2>
-        <div class="apex-kv-grid">
-          <span class="apex-kv-label">Return</span>
-          <span class="apex-kv-val ${retClass}">${fmtNum(m.returnPct, 2, '%')}</span>
-          <span class="apex-kv-label">Max Drawdown</span>
-          <span class="apex-kv-val is-down">${fmtNum(m.maxDrawdownPct, 2, '%')}</span>
-          <span class="apex-kv-label">Realized Vol / Bar</span>
-          <span class="apex-kv-val">${fmtNum(m.realizedVolatilityPct, 3, '%')}</span>
-          <span class="apex-kv-label">High / Low</span>
-          <span class="apex-kv-val">${fmtNum(m.highPrice, p)} / ${fmtNum(m.lowPrice, p)}</span>
-          <span class="apex-kv-label">Observations</span>
-          <span class="apex-kv-val">${m.observationCount}${m.expectedObservationCount !== null ? ` / ${m.expectedObservationCount}` : ''}</span>
-          <span class="apex-kv-label">Coverage</span>
-          <span class="apex-kv-val">${m.coverageRatio !== null ? `${(m.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
-          <span class="apex-kv-label">Total Volume</span>
-          <span class="apex-kv-val">${m.totalVolume !== null ? Math.round(m.totalVolume).toLocaleString() : '—'}</span>
-        </div>
-        <p class="apex-muted-note">
-          Window: ${formatUtcTime(latestAnalysis.effectiveRange?.fromMs ?? null)} &rarr; ${formatUtcTime(latestAnalysis.effectiveRange?.toMs ?? null)}
-        </p>
-        <div>${warningsHtml}</div>
-        <div class="apex-actions-row">
-          <button type="button" id="apex-copy-json" class="apex-btn apex-btn-outline">Copy AI-Agent JSON</button>
-          <button type="button" id="apex-clear-range" class="apex-btn">Clear</button>
-        </div>
-      `;
-
-      inspectorBody.querySelector('#apex-copy-json')?.addEventListener('click', () => {
-        const payload = JSON.stringify(latestAnalysis, null, 2);
-        void navigator.clipboard?.writeText(payload);
-        const copyBtn = inspectorBody.querySelector<HTMLButtonElement>('#apex-copy-json');
-        if (copyBtn) {
-          copyBtn.textContent = 'Copied JSON';
-          setTimeout(() => {
-            copyBtn.textContent = 'Copy AI-Agent JSON';
-          }, 1500);
-        }
-      });
-      inspectorBody.querySelector('#apex-clear-range')?.addEventListener('click', () => {
-        chart.setSelectedRange(null);
-      });
+      renderRangeTab();
     } else {
-      const report = chart.getDataQuality();
-      const s = report.summary;
-      const gapsHtml =
-        report.gaps.length > 0
-          ? report.gaps
-              .map(
-                (g) => `
-              <li class="apex-event-item">
-                <div class="apex-event-meta">
-                  <span>${g.classification.toUpperCase()}</span>
-                  <span>${g.missingBarCount} bars</span>
-                </div>
-                <div>${formatUtcTime(g.range.fromMs)}</div>
-              </li>`,
-              )
-              .join('')
-          : '<li class="apex-muted-note">No bar gaps detected in current series.</li>';
-
-      inspectorBody.innerHTML = `
-        <h2 class="apex-section-title">Data Integrity Lens</h2>
-        <div class="apex-kv-grid">
-          <span class="apex-kv-label">Feed State</span>
-          <span class="apex-kv-val">${report.connectionState.toUpperCase()}</span>
-          <span class="apex-kv-label">Observed Bars</span>
-          <span class="apex-kv-val">${s.observedBarCount}</span>
-          <span class="apex-kv-label">Coverage</span>
-          <span class="apex-kv-val">${s.coverageRatio !== null ? `${(s.coverageRatio * 100).toFixed(1)}%` : 'Unknown'}</span>
-          <span class="apex-kv-label">Confirmed Missing</span>
-          <span class="apex-kv-val ${s.confirmedMissingBarCount > 0 ? 'is-warn' : ''}">${s.confirmedMissingBarCount}</span>
-          <span class="apex-kv-label">Unknown Coverage</span>
-          <span class="apex-kv-val">${s.unknownCoverageBarCount}</span>
-          <span class="apex-kv-label">Duplicates / OOO / Corr</span>
-          <span class="apex-kv-val">${s.duplicateCount} / ${s.outOfOrderCount} / ${s.correctionCount}</span>
-        </div>
-        <h3 class="apex-section-title" style="margin-top:12px;">Detected Gaps</h3>
-        <ul class="apex-event-list">${gapsHtml}</ul>
-      `;
+      renderIntegrityTab();
     }
   }
 
-  function loadInstrumentAndStream(): void {
-    if (stopFeed) {
-      stopFeed();
-      stopFeed = null;
+  async function loadInstrumentAndStream(): Promise<void> {
+    latestAnalysis = null;
+    referenceOpen = activeInstrument.basePrice;
+    await feedManager.connect(activeInstrument.descriptor, activeTimeframe);
+    const vr = chart.getVisibleRange();
+    if (vr) {
+      const analysis = chart.getRangeAnalysis({ fromMs: vr.fromMs, toMs: vr.toMs });
+      if (analysis.metrics.startOpen !== null) referenceOpen = analysis.metrics.startOpen;
+      if (analysis.metrics.endClose !== null) updateLivePrice(analysis.metrics.endClose);
     }
-    chart.setSeries(activeInstrument.descriptor);
-    chart.setTimeframe(activeTimeframe);
-
-    feed = new SyntheticMarketFeed(activeInstrument, activeTimeframe, 1_000);
-    const history = feed.fetchHistory(240, true);
-    if (history.length > 0) {
-      firstBarOpen = history[0]!.open;
-      const last = history[history.length - 1]!;
-      updateLivePrice(last.close);
-      updateOhlcStrip(last);
-    }
-    chart.setHistory(history, { mode: 'replace', timeframe: activeTimeframe });
-
-    stopFeed = feed.start({
-      onUpdate(event) {
-        chart.pushUpdate(event);
-        if (event.kind === 'tick') {
-          updateLivePrice(event.price);
-        }
-        updateStatusBar(chart.getDataQuality());
-      },
-      onConnectionStateChange(state) {
-        chart.setConnectionState(state);
-        updateStatusBar(chart.getDataQuality());
-      },
-    });
-
     updateStatusBar(chart.getDataQuality());
     renderInspector();
   }
@@ -367,12 +456,36 @@ function mountTerminal(root: HTMLElement): void {
     renderInspector();
   });
 
+  chart.subscribe('dataQualityEvent', () => {
+    updateStatusBar(chart.getDataQuality());
+    if (!inspectorEl.hidden && activeTab === 'integrity') {
+      renderInspector();
+    }
+  });
+
+  chart.subscribe('connectionStateChange', () => {
+    updateStatusBar(chart.getDataQuality());
+    if (!inspectorEl.hidden && activeTab === 'integrity') {
+      renderInspector();
+    }
+  });
+
+  // Periodic live price refresh from latest visible candle
+  const pricePollTimer = setInterval(() => {
+    const vr = chart.getVisibleRange();
+    if (!vr) return;
+    const analysis = chart.getRangeAnalysis({ fromMs: vr.toMs, toMs: vr.toMs });
+    if (analysis.metrics.endClose !== null) {
+      updateLivePrice(analysis.metrics.endClose);
+    }
+    updateStatusBar(chart.getDataQuality());
+  }, 1_000);
+
   symbolSelect.addEventListener('change', () => {
     const found = SYNTHETIC_INSTRUMENTS.find((i) => i.descriptor.id === symbolSelect.value);
     if (found) {
       activeInstrument = found;
-      latestAnalysis = null;
-      loadInstrumentAndStream();
+      void loadInstrumentAndStream();
     }
   });
 
@@ -383,8 +496,7 @@ function mountTerminal(root: HTMLElement): void {
     for (const btn of Array.from(tfGroup.querySelectorAll('button'))) {
       btn.classList.toggle('is-active', btn === target);
     }
-    latestAnalysis = null;
-    loadInstrumentAndStream();
+    void loadInstrumentAndStream();
   });
 
   modeGroup.addEventListener('click', (ev) => {
@@ -463,11 +575,12 @@ function mountTerminal(root: HTMLElement): void {
   });
 
   window.addEventListener('beforeunload', () => {
-    if (stopFeed) stopFeed();
+    clearInterval(pricePollTimer);
+    feedManager.destroy();
     chart.destroy();
   });
 
-  loadInstrumentAndStream();
+  void loadInstrumentAndStream();
 }
 
 const rootElement = document.getElementById('apex-root');
