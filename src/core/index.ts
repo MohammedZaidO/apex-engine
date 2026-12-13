@@ -6,3 +6,4 @@ export * from './scales.ts';
 export * from './viewport.ts';
 export * from './integrity.ts';
 export * from './analytics.ts';
+export * from './provenance.ts';

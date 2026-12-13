@@ -2,6 +2,12 @@ import './styles.css';
 import { createChart } from '../api/index.ts';
 import { compareRanges } from '../core/index.ts';
 import { createDeveloperPlayground } from './playground.ts';
+import {
+  renderAgentContextStudio,
+  renderBase100ComparisonSvg,
+  renderHelpModalContent,
+  renderMicroscopeCard,
+} from './context-studio.ts';
 import type {
   ApexChartHandle,
   Candle,
@@ -78,20 +84,35 @@ function mountTerminal(root: HTMLElement): void {
         </div>
 
         <div class="apex-topbar-group">
-          <button type="button" id="apex-toggle-lens" class="apex-btn apex-btn-outline is-active" title="Toggle Data Integrity Lens (I)">
-            Integrity Lens
+          <div id="apex-exp-group" class="apex-segmented" role="group" aria-label="Workspace mode">
+            <button type="button" id="exp-explore" class="apex-btn is-active">Explore</button>
+            <button type="button" id="exp-replay" class="apex-btn">Replay</button>
+            <button type="button" id="apex-open-playground" class="apex-btn">API Lab</button>
+          </div>
+          <button type="button" id="apex-toggle-lens" class="apex-btn apex-btn-outline is-active" title="Toggle Data Integrity Lens & Market Event Microscope (I)">
+            Integrity
           </button>
           <button type="button" id="apex-toggle-range" class="apex-btn apex-btn-outline" title="Toggle Intelligent Range Inspector (R or Shift+Drag)">
-            Range Inspector
+            Range
           </button>
           <button type="button" id="apex-auto-scale" class="apex-btn apex-btn-outline" title="Reset Auto Price Scale">
             Auto
           </button>
-          <button type="button" id="apex-open-playground" class="apex-btn apex-btn-outline" title="Open Interactive Public API Playground">
-            API Lab
+          <button type="button" id="apex-help-btn" class="apex-btn apex-btn-outline" title="Quick Guide & Keyboard Shortcuts (?)" aria-label="Help">
+            ?
           </button>
         </div>
       </header>
+
+      <div id="apex-onboarding-bar" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;background:#101720;border-bottom:1px solid #1f2a38;font-size:11px;color:#9fb0c4;" hidden>
+        <span><strong style="color:#2dd4bf;">APEX Engine</strong> · Drag to pan · Scroll to zoom · Click any candle for <strong>Provenance Microscope</strong> · <strong>Shift+Drag</strong> for Range Analytics · Press <strong>?</strong> for shortcuts</span>
+        <span style="display:inline-flex;gap:6px;flex-shrink:0;">
+          <button type="button" id="apex-onboard-reset" class="apex-btn">Reset View</button>
+          <button type="button" id="apex-onboard-dismiss" class="apex-btn">Dismiss</button>
+        </span>
+      </div>
+
+      <div id="apex-help-popover" style="position:fixed;top:48px;right:12px;width:min(360px,calc(100vw - 24px));z-index:60;background:#12161c;border:1px solid #2dd4bf;border-radius:6px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,0.6);" hidden></div>
 
       <div id="apex-playground-host" style="position:fixed;inset:0;z-index:50;" hidden></div>
 
@@ -115,6 +136,7 @@ function mountTerminal(root: HTMLElement): void {
             <div class="apex-segmented">
               <button type="button" id="tab-range" class="apex-btn is-active">Range</button>
               <button type="button" id="tab-integrity" class="apex-btn">Integrity</button>
+              <button type="button" id="tab-context" class="apex-btn">Context</button>
               <button type="button" id="tab-diagnostics" class="apex-btn">Diag</button>
             </div>
             <button type="button" id="apex-close-inspector" class="apex-btn" aria-label="Close inspector">&times;</button>
@@ -151,8 +173,14 @@ function mountTerminal(root: HTMLElement): void {
   const inspectorBody = root.querySelector<HTMLElement>('#apex-inspector-body')!;
   const tabRangeBtn = root.querySelector<HTMLButtonElement>('#tab-range')!;
   const tabIntegrityBtn = root.querySelector<HTMLButtonElement>('#tab-integrity')!;
+  const tabContextBtn = root.querySelector<HTMLButtonElement>('#tab-context')!;
   const tabDiagBtn = root.querySelector<HTMLButtonElement>('#tab-diagnostics')!;
   const closeInspectorBtn = root.querySelector<HTMLButtonElement>('#apex-close-inspector')!;
+  const expExploreBtn = root.querySelector<HTMLButtonElement>('#exp-explore')!;
+  const expReplayBtn = root.querySelector<HTMLButtonElement>('#exp-replay')!;
+  const helpBtn = root.querySelector<HTMLButtonElement>('#apex-help-btn')!;
+  const helpPopover = root.querySelector<HTMLElement>('#apex-help-popover')!;
+  const onboardingBar = root.querySelector<HTMLElement>('#apex-onboarding-bar')!;
 
   const ohlcO = root.querySelector<HTMLElement>('#ohlc-o')!;
   const ohlcH = root.querySelector<HTMLElement>('#ohlc-h')!;
@@ -169,8 +197,10 @@ function mountTerminal(root: HTMLElement): void {
   let activeTimeframe: Timeframe = '1m';
   let lensEnabled = true;
   let rangeModeEnabled = false;
-  let activeTab: 'range' | 'integrity' | 'diagnostics' = 'range';
+  let activeTab: 'range' | 'integrity' | 'context' | 'diagnostics' = 'range';
   let selectedEventId: string | null = null;
+  let focusedCandleTs: number | null = null;
+  let latestHoveredCandleTs: number | null = null;
   let latestAnalysis: RangeAnalysisResult | null = null;
   let pinnedRangeA: RangeAnalysisResult | null = null;
   let showJsonPreview = false;
@@ -340,9 +370,13 @@ function mountTerminal(root: HTMLElement): void {
                   .map((w) => `<span class="apex-warning-pill">${w}</span>`)
                   .join('')
               : '<span class="apex-muted-note">Intervals are duration &amp; coverage compatible.</span>';
+          const curveA = pinnedRangeA ? chart.getBase100RangeSeries(pinnedRangeA.requestedRange) : [];
+          const curveB = chart.getBase100RangeSeries(latestAnalysis.requestedRange);
+          const svgCurve = renderBase100ComparisonSvg(curveA, curveB);
           return `
             <div class="apex-sim-lab" style="border-color: rgba(45, 212, 191, 0.35); background: rgba(45, 212, 191, 0.04);">
               <h3 class="apex-section-title" style="color: var(--apex-accent); margin-bottom: 4px;">Compare B vs Pinned A</h3>
+              ${svgCurve}
               <div class="apex-kv-grid">
                 <span class="apex-kv-label">Return &Delta; (pp)</span>
                 <span class="apex-kv-val ${d.returnDiffPp !== null ? (d.returnDiffPp >= 0 ? 'is-up' : 'is-down') : ''}">${fmtPp(d.returnDiffPp)}</span>
@@ -527,6 +561,15 @@ function mountTerminal(root: HTMLElement): void {
             .join('')
         : '<li class="apex-muted-note">No stream anomalies recorded yet. Use the Simulation Lab below to test real engine recovery.</li>';
 
+    const provRecord =
+      focusedCandleTs !== null
+        ? chart.getCandleProvenance(focusedCandleTs, {
+            exchange: feedMode === 'live' ? twelveDataAdapter.getMetadata().exchange : 'Synthetic Local',
+            sourceMode: feedMode === 'live' ? 'live_twelve_data' : replayController.getState().active ? 'simulated_replay' : 'simulated_stream',
+          })
+        : null;
+    const microscopeHtml = renderMicroscopeCard(provRecord, activeInstrument.descriptor.pricePrecision ?? 2);
+
     inspectorBody.innerHTML = `
       <h2 class="apex-section-title">Data Integrity Lens</h2>
       <div class="apex-kv-grid">
@@ -543,6 +586,7 @@ function mountTerminal(root: HTMLElement): void {
         <span class="apex-kv-label">Dup / OOO / Corr</span>
         <span class="apex-kv-val">${s.duplicateCount} / ${s.outOfOrderCount} / ${s.correctionCount}</span>
       </div>
+      ${microscopeHtml}
 
       <div class="apex-sim-lab">
         ${
@@ -629,6 +673,14 @@ function mountTerminal(root: HTMLElement): void {
         });
       });
     }
+
+    inspectorBody.querySelector('#apex-copy-provenance')?.addEventListener('click', (ev) => {
+      if (!provRecord) return;
+      const btn = ev.currentTarget as HTMLButtonElement;
+      void navigator.clipboard?.writeText(JSON.stringify(provRecord, null, 2));
+      btn.textContent = 'Copied!';
+      setTimeout(() => (btn.textContent = 'Copy JSON'), 1400);
+    });
 
     inspectorBody.querySelector('#sim-toggle-replay')?.addEventListener('click', () => {
       if (replayController.getState().active) {
@@ -718,15 +770,52 @@ function mountTerminal(root: HTMLElement): void {
     `;
   }
 
+  function renderContextTab(): void {
+    const ctx = chart.getAnalysisContext({
+      sourceMode:
+        feedMode === 'live'
+          ? 'live_twelve_data'
+          : replayController.getState().active
+            ? 'simulated_replay'
+            : 'simulated_stream',
+      exchange: feedMode === 'live' ? twelveDataAdapter.getMetadata().exchange : 'Synthetic Local',
+      compareWithRangeA: pinnedRangeA?.requestedRange ?? null,
+      focusedCandleTimestampMs: focusedCandleTs,
+    });
+    inspectorBody.innerHTML = renderAgentContextStudio(ctx);
+    const jsonText = JSON.stringify(ctx, null, 2);
+    inspectorBody.querySelector('#apex-ctx-copy')?.addEventListener('click', (ev) => {
+      const btn = ev.currentTarget as HTMLButtonElement;
+      void navigator.clipboard?.writeText(jsonText);
+      btn.textContent = 'Copied!';
+      setTimeout(() => (btn.textContent = 'Copy Context JSON'), 1400);
+    });
+    inspectorBody.querySelector('#apex-ctx-download')?.addEventListener('click', (ev) => {
+      const btn = ev.currentTarget as HTMLButtonElement;
+      const blob = new Blob([jsonText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `apex-context-${ctx.source.symbol.replaceAll('/', '-').toLowerCase()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      btn.textContent = 'Downloaded!';
+      setTimeout(() => (btn.textContent = 'Download JSON'), 1400);
+    });
+  }
+
   function renderInspector(): void {
     if (inspectorEl.hidden) return;
     tabRangeBtn.classList.toggle('is-active', activeTab === 'range');
     tabIntegrityBtn.classList.toggle('is-active', activeTab === 'integrity');
+    tabContextBtn.classList.toggle('is-active', activeTab === 'context');
     tabDiagBtn.classList.toggle('is-active', activeTab === 'diagnostics');
     if (activeTab === 'range') {
       renderRangeTab();
     } else if (activeTab === 'integrity') {
       renderIntegrityTab();
+    } else if (activeTab === 'context') {
+      renderContextTab();
     } else {
       renderDiagnosticsTab();
     }
@@ -781,6 +870,16 @@ function mountTerminal(root: HTMLElement): void {
   chart.subscribe('crosshairMove', (payload) => {
     if (payload.candle) {
       updateOhlcStrip(payload.candle);
+      latestHoveredCandleTs = payload.candle.timestampMs;
+    }
+  });
+
+  // Click any candle on the chart (when not in range-drag mode) to lock it in Market Event Microscope
+  chartMount.addEventListener('click', (ev) => {
+    if (ev.shiftKey || rangeModeEnabled || latestHoveredCandleTs === null) return;
+    focusedCandleTs = latestHoveredCandleTs;
+    if (!inspectorEl.hidden && (activeTab === 'integrity' || activeTab === 'context')) {
+      renderInspector();
     }
   });
 
@@ -913,9 +1012,84 @@ function mountTerminal(root: HTMLElement): void {
     renderInspector();
   });
 
+  tabContextBtn.addEventListener('click', () => {
+    activeTab = 'context';
+    renderInspector();
+  });
+
   tabDiagBtn.addEventListener('click', () => {
     activeTab = 'diagnostics';
     renderInspector();
+  });
+
+  expExploreBtn.addEventListener('click', () => {
+    if (replayController.getState().active) {
+      replayController.exit();
+      void loadInstrumentAndStream();
+    }
+    expExploreBtn.classList.add('is-active');
+    expReplayBtn.classList.remove('is-active');
+  });
+
+  expReplayBtn.addEventListener('click', () => {
+    if (feedMode === 'live') {
+      feedMode = 'simulated';
+      liveFeedManager.stop();
+    }
+    if (!replayController.getState().active) {
+      feedManager.stop();
+      const history = generateSyntheticHistory({
+        instrument: activeInstrument,
+        timeframe: activeTimeframe,
+        barCount: 180,
+        endTimestampMs: Date.now(),
+      });
+      replayController.load(history, activeInstrument.descriptor, activeTimeframe, 60);
+    }
+    expReplayBtn.classList.add('is-active');
+    expExploreBtn.classList.remove('is-active');
+    activeTab = 'integrity';
+    inspectorEl.hidden = false;
+    chart.resize();
+    renderInspector();
+  });
+
+  function toggleHelp(): void {
+    helpPopover.hidden = !helpPopover.hidden;
+    if (!helpPopover.hidden) {
+      helpPopover.innerHTML = renderHelpModalContent();
+      helpPopover.querySelector('#apex-help-close')?.addEventListener('click', () => {
+        helpPopover.hidden = true;
+      });
+      helpPopover.querySelector('#apex-help-reset-view')?.addEventListener('click', () => {
+        chart.setAutoScalePrice(true);
+        chart.jumpToLive();
+        helpPopover.hidden = true;
+      });
+    }
+  }
+  helpBtn.addEventListener('click', toggleHelp);
+
+  // Dismissible first-use onboarding bar (persisted locally, never blocks chart)
+  try {
+    if (window.localStorage.getItem('apex_onboarding_dismissed') !== '1') {
+      onboardingBar.hidden = false;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  root.querySelector('#apex-onboard-dismiss')?.addEventListener('click', () => {
+    onboardingBar.hidden = true;
+    try {
+      window.localStorage.setItem('apex_onboarding_dismissed', '1');
+    } catch {
+      // ignore
+    }
+    chart.resize();
+  });
+  root.querySelector('#apex-onboard-reset')?.addEventListener('click', () => {
+    chart.setAutoScalePrice(true);
+    chart.jumpToLive();
   });
 
   closeInspectorBtn.addEventListener('click', () => {
@@ -929,6 +1103,10 @@ function mountTerminal(root: HTMLElement): void {
       lensBtn.click();
     } else if (ev.key === 'r' || ev.key === 'R') {
       rangeBtn.click();
+    } else if (ev.key === '?') {
+      toggleHelp();
+    } else if (ev.key === 'Escape' && !helpPopover.hidden) {
+      helpPopover.hidden = true;
     }
   });
 

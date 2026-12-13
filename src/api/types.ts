@@ -1,5 +1,7 @@
 import type {
+  Base100Point,
   Candle,
+  CandleProvenanceRecord,
   ChartOptions,
   DataQualityEvent,
   DataQualityReport,
@@ -67,6 +69,51 @@ export interface ChartDiagnostics {
   readonly lastIngestionMs: number;
 }
 
+export interface AnalysisContextOptions {
+  readonly sourceMode?: string;
+  readonly exchange?: string | null;
+  readonly compareWithRangeA?: TimeRange | null;
+  readonly focusedCandleTimestampMs?: EpochMs | null;
+}
+
+/**
+ * Deterministic, serializable analytical context payload for developers and AI agents.
+ * Contains structured summaries & metrics only (never dumps unrestricted raw licensed tick streams).
+ */
+export interface AnalysisContextSnapshot {
+  readonly schemaVersion: '1.0.0';
+  readonly generatedAtMs: EpochMs;
+  readonly source: {
+    readonly mode: string;
+    readonly symbol: string;
+    readonly exchange: string | null;
+    readonly timeframe: Timeframe;
+    readonly connectionState: FeedConnectionState;
+  };
+  readonly ranges: {
+    readonly visible: VisibleRange | null;
+    readonly selected: TimeRange | null;
+  };
+  readonly candleSummary: {
+    readonly totalStoredBars: number;
+    readonly firstTimestampMs: EpochMs | null;
+    readonly lastTimestampMs: EpochMs | null;
+    readonly latestClose: number | null;
+  };
+  readonly rangeAnalysis: RangeAnalysisResult | null;
+  readonly comparativeAnalysis: RangeComparisonResult | null;
+  readonly dataQuality: DataQualityReport;
+  readonly provenanceSummary: CandleProvenanceRecord | null;
+  readonly units: {
+    readonly prices: string;
+    readonly returns: 'percent';
+    readonly comparisonDeltas: 'percentage_points_and_absolute';
+    readonly timestamps: 'utc_epoch_ms';
+  };
+  readonly methodology: string;
+  readonly limitations: readonly string[];
+}
+
 export interface ApexChartHandle {
   setSeries(descriptor: SeriesDescriptor): void;
   setHistory(candles: readonly Candle[], options?: HistoryLoadOptions): HistoryLoadReceipt;
@@ -88,6 +135,12 @@ export interface ApexChartHandle {
   subscribe<K extends ChartEventType>(event: K, listener: ChartEventListener<K>): Unsubscribe;
   getRangeAnalysis(range: TimeRange): RangeAnalysisResult;
   compareRanges(rangeA: TimeRange, rangeB: TimeRange): RangeComparisonResult;
+  getBase100RangeSeries(range: TimeRange): readonly Base100Point[];
+  getCandleProvenance(
+    timestampMs: EpochMs,
+    meta?: { readonly exchange?: string | null; readonly sourceMode?: string },
+  ): CandleProvenanceRecord;
+  getAnalysisContext(options?: AnalysisContextOptions): AnalysisContextSnapshot;
   getDataQuality(range?: TimeRange): DataQualityReport;
   getDiagnostics(): ChartDiagnostics;
   setConnectionState(state: FeedConnectionState): void;
