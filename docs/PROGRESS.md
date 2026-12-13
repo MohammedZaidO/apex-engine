@@ -33,4 +33,15 @@
 ## Batch 8 — Visual Polish, Demo Readiness & Final Verification (Completed)
 - **Delivered:** Visual inspection at desktop (`1440×900`) and mobile (`390×844`) — caught and fixed mobile right-axis horizontal overflow so all price labels render cleanly unclipped; authored `docs/DEMO_AND_JUDGING.md` (3-minute demo flow + judging Q&A); updated `README.md` with complete docs index and verified metrics; started live preview server for interactive verification.
 - **Evidence:** `typecheck:core` PASS, `typecheck` PASS, `test` 31/31 PASS (6 files), `build` PASS (20.62 kB gzipped JS / 2.15 kB gzipped CSS), `benchmark` PASS, desktop & mobile screenshots visually verified.
-- **Known Limitations / Next Step:** Official Twelve Data REST/WebSocket adapter remains cleanly decoupled in `src/feeds/` pending live API credentials/protocol specification. Public cloud deployment (e.g. Vercel/Netlify/GitHub Pages) awaits your choice of host/credentials.
+## Batch 9 — Competition-Grade Audit, Real Browser Benchmarks & Vercel Production Verification (Completed)
+- **Phase A (Strict Technical Audit & Fixes):** Found and fixed 6 real bugs:
+  1. Active-bar historical correction / snapshot previously reset `lastTickTimestampMs` to bar-open time, letting delayed ticks overwrite `close`.
+  2. Stale historical corrections with lower `revision` could overwrite newer revisions.
+  3. `#seenEventOrder.shift()` was O(N) per tick past `maxSeenEventIds`; replaced with O(1) `Set` FIFO eviction (halving dedupe memory).
+  4. `createChart.setSeries()` previously preserved stale integrity counters, crosshair, and `selectedRange` across symbol switches.
+  5. `createChart.pushUpdate()` previously accepted symbol-mismatched events; now rejects with explicit `invalid_payload` integrity event.
+  6. Empty `setHistory([])` left phantom crosshair; now clears cleanly.
+  - Added `tests/core/adversarial.test.ts` (7 adversarial tests including hand-verified reference math) + symbol-mismatch/reset test in `tests/api/lifecycle.test.ts` → **39/39 tests PASS** across 7 suites.
+- **Phase B (Real Browser Performance Lab & Diagnostics):** Added zero-allocation 120-frame Canvas 2D paint telemetry (`chart.getDiagnostics()`) + compact **Diag** inspector tab + `scripts/browser-bench.mjs` (Chrome DevTools Protocol). Measured live on `https://apex-engine-ie3a.vercel.app/` (`Chrome/156`, 2× DPR): `first-paint: 312 ms`, `FCP: 388 ms`, pan/zoom `rAF p50: 16.7 ms` / `p95: 16.8 ms`, Canvas paint `p50: 0.30 ms`, `0` console/page errors, `0` global leaks.
+- **Phase C & D (Visual Refinement & Signature Features):** Caught and fixed first-click UX bug on Integrity Lens / Range Inspector buttons; added 5-question **Selected Event Breakdown** (what happened, when UTC, affected data, recovery, uncertainty); verified screenshots across `1920×1080`, `1440×900`, `1280×720`, `768×1024` tablet, and `390×844` mobile (`0 px` overflow).
+- **Phase E & F (Production Deployment):** Verified Vercel auto-deploy on `https://apex-engine-ie3a.vercel.app/` (`HTTP/2 200`, live `DUP 1 · OOO 1 · CORR 1` fault injection & Range Inspector JSON verified in production). Official Twelve Data adapter remains cleanly decoupled in `src/feeds/` pending live credentials.

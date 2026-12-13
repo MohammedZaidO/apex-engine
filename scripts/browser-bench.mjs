@@ -221,7 +221,7 @@ async function main() {
     await cdp.eval(`(() => {
       document.querySelector('#tab-range').click();
       setTimeout(() => {
-        document.querySelector('#btn-analyze-visible')?.click();
+        document.querySelector('#apex-analyze-visible')?.click();
       }, 100);
     })()`);
     await sleep(500);
@@ -231,7 +231,7 @@ async function main() {
         hasReturn: text.includes('Return'),
         hasDrawdown: text.includes('Max Drawdown'),
         hasVolatility: text.includes('Realized Volatility'),
-        hasCopyJson: Boolean(document.querySelector('#btn-copy-json')),
+        hasCopyJson: Boolean(document.querySelector('#apex-copy-json')),
       };
     })()`);
     await cdp.screenshot('/tmp/apex-b9-1280x720-range.png');
